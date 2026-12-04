@@ -1,29 +1,15 @@
-- name: Sign APKs with Permanent Keystore
-        run: |
-          SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          BUILD_TOOLS_DIR=$(ls -d "$SDK_DIR"/build-tools/* 2>/dev/null | sort -V | tail -n 1)
-          KEY_PASS="${{ secrets.WEVLO_KEY_PASS }}"
-          ALIAS_NAME="${{ secrets.WEVLO_KEY_ALIAS }}"
-          if [ -z "$KEY_PASS" ]; then KEY_PASS="wevloStudioAppSecret2026"; fi
-          if [ -z "$ALIAS_NAME" ]; then ALIAS_NAME="wevlokey"; fi
-          mkdir -p wevlo_signed_out
-          mapfile -t APKS < <(find . -type f -name "*.apk" ! -path "*/intermediates/*" ! -path "./.gradle/*" ! -path "./wevlo_signed_out/*" 2>/dev/null)
-          FIRST_SIGNED=""
-          for F in "${APKS[@]}"; do
-            BASE=$(basename "$F")
-            if [ -n "$BUILD_TOOLS_DIR" ] && [ -f "keystore/wevlo_release.jks" ]; then
-              SIGNED_BASE="${BASE/-unsigned/}"
-              "$BUILD_TOOLS_DIR/zipalign" -f -p 4 "$F" "wevlo_signed_out/aligned_$BASE"
-              "$BUILD_TOOLS_DIR/apksigner" sign --ks keystore/wevlo_release.jks --ks-pass "pass:$KEY_PASS" --key-pass "pass:$KEY_PASS" --ks-key-alias "$ALIAS_NAME" --out "wevlo_signed_out/$SIGNED_BASE" "wevlo_signed_out/aligned_$BASE"
-              rm -f "wevlo_signed_out/aligned_$BASE"
-              if [ -z "$FIRST_SIGNED" ]; then FIRST_SIGNED="wevlo_signed_out/$SIGNED_BASE"; fi
-            else
-              cp "$F" "wevlo_signed_out/$BASE"
-              if [ -z "$FIRST_SIGNED" ]; then FIRST_SIGNED="wevlo_signed_out/$BASE"; fi
-            fi
-          done
-          if [ -n "$FIRST_SIGNED" ] && [ ! -f "wevlo_signed_out/app-release.apk" ]; then
-            cp "$FIRST_SIGNED" "wevlo_signed_out/app-release.apk"
-          fi
-          mapfile -t AABS < <(find . -type f -name "*.aab" ! -path "*/intermediates/*" 2>/dev/null)
-          for B in "${AABS[@]}"; do cp "$B" "wevlo_signed_out/"; done
+python3 - "$APP_DIR" "$VC" "$VN" << 'PYEOF'
+          import os, re, sys
+          app_dir, vc, vn = sys.argv[1], sys.argv[2], sys.argv[3]
+          for gname in ["build.gradle", "build.gradle.kts"]:
+              gp = os.path.join(app_dir, gname)
+              if os.path.isfile(gp):
+                  txt = open(gp, encoding="utf-8").read()
+                  if gname.endswith(".kts"):
+                      txt = re.sub(r'(?m)^(\s*)versionCode\s*=\s*[^\r\n]+', rf'\1versionCode = {vc}', txt)
+                      txt = re.sub(r'(?m)^(\s*)versionName\s*=\s*[^\r\n]+', rf'\1versionName = "{vn}"', txt)
+                  else:
+                      txt = re.sub(r'(?m)^(\s*)versionCode(?:\s*=\s*|\s+)[^\r\n]+', rf'\1versionCode {vc}', txt)
+                      txt = re.sub(r'(?m)^(\s*)versionName(?:\s*=\s*|\s+)[^\r\n]+', rf'\1versionName "{vn}"', txt)
+                  open(gp, "w", encoding="utf-8").write(txt)
+          PYEOF
