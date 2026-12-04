@@ -203,7 +203,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mapfile -t FILES < <(find wevlo_signed_out -type f ( -name "*.apk" -o -name "*.aab" ) 2>/dev/null)
+          mapfile -t FILES < <(find wevlo_signed_out -type f \( -name "*.apk" -o -name "*.aab" \) 2>/dev/null)
           if [ ${#FILES[@]} -gt 0 ]; then
             TAG="v3.1-${{ github.run_number }}"
             gh release create "$TAG" "${FILES[@]}" --title "$TAG" --notes "Built with Wevlo (Fixed Keystore)" || gh release upload "$TAG" "${FILES[@]}" --clobber
