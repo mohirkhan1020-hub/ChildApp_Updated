@@ -1,371 +1,738 @@
 package com.example.childapp.utils;
 
+import android.annotation.SuppressLint;
 import android.content.Context;
-import android.content.SharedPreferences;
+import android.provider.Settings;
 import android.text.TextUtils;
+import android.util.Log;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
-import org.json.JSONArray;
-import org.json.JSONObject;
+import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.database.DataSnapshot;
+import com.google.firebase.database.DatabaseError;
+import com.google.firebase.database.DatabaseReference;
+import com.google.firebase.database.FirebaseDatabase;
+import com.google.firebase.database.ServerValue;
+import com.google.firebase.database.ValueEventListener;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
-import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 
-public class PrefsHelper {
+public class FirebaseHelper {
 
-    private static final String PREF_NAME = "child_guard_prefs";
-    public static final String BYPASS_GLOBAL = "*";
+    private static final String TAG = "FirebaseHelper";
 
-    private static final String KEY_ONBOARDING_DONE = "onboarding_done";
-    private static final String KEY_DEVICE_ID = "device_id";
-    private static final String KEY_PARENT_EMAIL = "parent_email";
-    private static final String KEY_BLOCKED_APPS = "blocked_apps";
-    private static final String KEY_DAILY_LIMIT_MIN = "daily_limit_min";
-    private static final String KEY_DAILY_LIMIT_REACHED = "daily_limit_reached";
-    private static final String KEY_TODAY_SCREEN_MIN = "today_screen_min";
-    private static final String KEY_SLEEP_START = "sleep_start";
-    private static final String KEY_SLEEP_END = "sleep_end";
-    private static final String KEY_PARENT_PIN = "parent_pin";
-    private static final String KEY_SERVICE_RUNNING = "service_running";
-    private static final String KEY_LAST_SYNC_TIME = "last_sync_time";
-    private static final String PREFIX_BYPASS = "bypass_expiry_";
+    private final Context appContext;
+    private final FirebaseAuth auth;
+    private final DatabaseReference rootRef;
 
-    private static final String KEY_PER_APP_LIMITS = "per_app_limits_json";
-    private static final String KEY_MULTI_SCHEDULES = "multi_schedules_json";
-    private static final String KEY_STUDY_APPS = "study_apps_set";
-    private static final String KEY_GUARD_SETTINGS = "guard_settings";
-    private static final String KEY_GUARD_PLAYSTORE = "guard_playstore";
-    private static final String KEY_AUTO_LOCK_NEW = "auto_lock_new_apps";
-    private static final String KEY_BONUS_MIN = "bonus_minutes";
-    private static final String KEY_BONUS_DATE = "bonus_date";
-    private static final String KEY_WRONG_PIN_COUNT = "wrong_pin_count";
+    private static ValueEventListener presenceListener;
+    private static String presenceDeviceId = "";
 
-    private static final String KEY_BLOCK_ADULT_SITES = "block_adult_sites";
-    private static final String KEY_BLOCKED_DOMAINS = "blocked_domains_set";
-    private static final String KEY_BLOCKED_WEB_CATEGORIES = "blocked_web_categories_set";
-    private static final String KEY_WEB_WHITELIST_MODE = "web_whitelist_mode";
-    private static final String KEY_WEB_TIME_LIMIT_MIN = "web_time_limit_min";
-    private static final String KEY_WEB_USED_DATE = "web_used_date";
-    private static final String KEY_WEB_USED_SECONDS = "web_used_seconds";
+    public interface AuthCallback { void onComplete(boolean success); }
+    public interface LinkCallback { void onSuccess(String deviceId); void onFailure(String errorMessage); }
+    public interface RestoreCallback { void onResult(@Nullable String deviceId); }
+    public interface WriteCallback { void onDone(boolean success); }
 
-    private static final String KEY_BLOCK_UNKNOWN_CALLS = "block_unknown_calls";
-    private static final String KEY_REELS_QUOTA_MIN = "reels_quota_min";
-    private static final String KEY_TODAY_REELS_MIN = "today_reels_min";
-    private static final String KEY_REELS_DATE = "reels_used_date";
-    private static final String KEY_REELS_SECONDS = "reels_used_seconds";
-    private static final String KEY_PENDING_APPROVAL_APPS = "pending_approval_apps_set";
-    private static final String KEY_SETUP_COMPLETE = "setup_complete";
-
-    private static final String KEY_INSTANT_BLOCK = "instant_block_active";
-    private static final String KEY_MONITOR_ALL_NOTIFS = "monitor_all_notifs";
-    private static final String KEY_ALERT_KEYWORDS = "alert_keywords_set";
-    private static final String KEY_LAST_CONTACT_ID = "last_alerted_contact_id";
-    private static final String KEY_LAST_SMS_ID = "last_synced_sms_id";
-
-    private static final String KEY_BLOCK_NETWORK_TOGGLES = "block_network_toggles";
-    private static final String KEY_BLOCK_WIFI_TOGGLE = "block_wifi_toggle";
-    private static final String KEY_BLOCK_DATA_TOGGLE = "block_data_toggle";
-    private static final String KEY_BLOCK_POWER_MENU = "block_power_menu";
-    private static final String KEY_PREVENT_UNINSTALL = "prevent_uninstall";
-    private static final String KEY_BLOCK_QS_ICONS = "block_qs_icons";
-    private static final String KEY_BLOCK_GOOGLE_SEARCH = "block_google_search";
-    private static final String KEY_UPDATE_APK_URL = "update_apk_url";
-    private static final String KEY_LAST_UPDATE_VER = "last_update_ver";
-
-    private final SharedPreferences prefs;
-
-    public PrefsHelper(@NonNull Context context) {
-        prefs = context.getApplicationContext().getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
-    }
-
-    public boolean isOnboardingDone() { return prefs.getBoolean(KEY_ONBOARDING_DONE, false); }
-    public void setOnboardingDone(boolean done) { prefs.edit().putBoolean(KEY_ONBOARDING_DONE, done).commit(); }
-
-    public boolean isSetupComplete() { return prefs.getBoolean(KEY_SETUP_COMPLETE, false); }
-    public void setSetupComplete(boolean done) { prefs.edit().putBoolean(KEY_SETUP_COMPLETE, done).commit(); }
-
-    public String getDeviceId() { return prefs.getString(KEY_DEVICE_ID, ""); }
-    public void setDeviceId(String deviceId) {
-        if (!TextUtils.isEmpty(deviceId)) {
-            prefs.edit().putString(KEY_DEVICE_ID, deviceId).commit();
-        }
-    }
-    public boolean isDeviceLinked() { return !TextUtils.isEmpty(getDeviceId()); }
-
-    public String getParentEmail() { return prefs.getString(KEY_PARENT_EMAIL, ""); }
-    public void setParentEmail(String email) {
-        prefs.edit().putString(KEY_PARENT_EMAIL, email != null ? email : "").apply();
-    }
-
-    public void clearDeviceLink() {
-        prefs.edit()
-                .remove(KEY_DEVICE_ID)
-                .remove(KEY_PARENT_EMAIL)
-                .remove(KEY_BLOCKED_APPS)
-                .remove(KEY_INSTANT_BLOCK)
-                .commit();
-    }
-
-    @NonNull
-    public Set<String> getBlockedApps() {
-        Set<String> saved = prefs.getStringSet(KEY_BLOCKED_APPS, null);
-        return saved != null ? new HashSet<>(saved) : new HashSet<>();
-    }
-    public void setBlockedApps(@NonNull Set<String> apps) {
-        prefs.edit().putStringSet(KEY_BLOCKED_APPS, new HashSet<>(apps)).apply();
-    }
-
-    public int getDailyLimitMin() { return prefs.getInt(KEY_DAILY_LIMIT_MIN, 0); }
-    public void setDailyLimitMin(int minutes) { prefs.edit().putInt(KEY_DAILY_LIMIT_MIN, minutes).apply(); }
-
-    public boolean isDailyLimitReached() { return prefs.getBoolean(KEY_DAILY_LIMIT_REACHED, false); }
-    public void setDailyLimitReached(boolean reached) { prefs.edit().putBoolean(KEY_DAILY_LIMIT_REACHED, reached).apply(); }
-
-    public long getTodayScreenTimeMin() { return prefs.getLong(KEY_TODAY_SCREEN_MIN, 0L); }
-    public void setTodayScreenTimeMin(long minutes) { prefs.edit().putLong(KEY_TODAY_SCREEN_MIN, minutes).apply(); }
-
-    public String getSleepStart() { return prefs.getString(KEY_SLEEP_START, ""); }
-    public void setSleepStart(String sleepStart) { prefs.edit().putString(KEY_SLEEP_START, sleepStart).apply(); }
-
-    public String getSleepEnd() { return prefs.getString(KEY_SLEEP_END, ""); }
-    public void setSleepEnd(String sleepEnd) { prefs.edit().putString(KEY_SLEEP_END, sleepEnd).apply(); }
-
-    public String getParentPin() { return prefs.getString(KEY_PARENT_PIN, "1234"); }
-    public void setParentPin(String pin) { prefs.edit().putString(KEY_PARENT_PIN, pin).apply(); }
-
-    public void grantPinBypass(String packageOrGlobal, long durationMs) {
-        String target = TextUtils.isEmpty(packageOrGlobal) ? BYPASS_GLOBAL : packageOrGlobal;
-        long expiry = System.currentTimeMillis() + durationMs;
-        prefs.edit().putLong(PREFIX_BYPASS + target, expiry).apply();
-    }
-
-    public boolean isPinBypassActive(String packageName) {
-        long now = System.currentTimeMillis();
-        if (now < prefs.getLong(PREFIX_BYPASS + BYPASS_GLOBAL, 0L)) {
-            return true;
-        }
-        if (!TextUtils.isEmpty(packageName)) {
-            return now < prefs.getLong(PREFIX_BYPASS + packageName, 0L);
-        }
-        return false;
-    }
-
-    public boolean isServiceRunning() { return prefs.getBoolean(KEY_SERVICE_RUNNING, false); }
-    public void setServiceRunning(boolean running) { prefs.edit().putBoolean(KEY_SERVICE_RUNNING, running).apply(); }
-
-    public long getLastSyncTime() { return prefs.getLong(KEY_LAST_SYNC_TIME, 0L); }
-    public void setLastSyncTime(long timeMs) { prefs.edit().putLong(KEY_LAST_SYNC_TIME, timeMs).apply(); }
-
-    public void setPerAppLimits(@NonNull Map<String, Integer> limits) {
-        JSONObject obj = new JSONObject();
+    public FirebaseHelper(@NonNull Context context) {
+        this.appContext = context.getApplicationContext();
         try {
-            for (Map.Entry<String, Integer> e : limits.entrySet()) {
-                obj.put(e.getKey(), e.getValue());
+            FirebaseDatabase.getInstance().setPersistenceEnabled(true);
+        } catch (Throwable ignored) {}
+        auth = FirebaseAuth.getInstance();
+        rootRef = FirebaseDatabase.getInstance().getReference();
+    }
+
+    public void forceGoOnline() {
+        try {
+            FirebaseDatabase.getInstance().goOnline();
+        } catch (Throwable ignored) {}
+    }
+
+    @SuppressLint("HardwareIds")
+    private String getHardwareBackupKey() {
+        try {
+            String aid = Settings.Secure.getString(appContext.getContentResolver(), Settings.Secure.ANDROID_ID);
+            if (!TextUtils.isEmpty(aid)) {
+                return "hw_" + aid.replaceAll("[^a-zA-Z0-9_]", "_");
             }
         } catch (Exception ignored) {}
-        prefs.edit().putString(KEY_PER_APP_LIMITS, obj.toString()).apply();
+        return "";
     }
 
-    @NonNull
-    public Map<String, Integer> getPerAppLimits() {
-        Map<String, Integer> map = new HashMap<>();
-        String json = prefs.getString(KEY_PER_APP_LIMITS, "{}");
-        try {
-            JSONObject obj = new JSONObject(json);
-            Iterator<String> keys = obj.keys();
-            while (keys.hasNext()) {
-                String k = keys.next();
-                map.put(k, obj.optInt(k, 0));
+    public void saveHardwareDeviceBackup(@NonNull String deviceId) {
+        String hwKey = getHardwareBackupKey();
+        if (TextUtils.isEmpty(hwKey) || TextUtils.isEmpty(deviceId)) return;
+        Map<String, Object> data = new HashMap<>();
+        data.put("deviceId", deviceId);
+        data.put("deviceName", AppInfoHelper.getDeviceName());
+        data.put("updatedAt", ServerValue.TIMESTAMP);
+        rootRef.child("linkCodes").child(hwKey).updateChildren(data);
+    }
+
+    public void tryRestoreDeviceLink(@NonNull RestoreCallback callback) {
+        String hwKey = getHardwareBackupKey();
+        if (TextUtils.isEmpty(hwKey)) {
+            callback.onResult(null);
+            return;
+        }
+        ensureSignedIn(ok -> {
+            if (!ok) {
+                callback.onResult(null);
+                return;
             }
-        } catch (Exception ignored) {}
-        return map;
+            rootRef.child("linkCodes").child(hwKey).addListenerForSingleValueEvent(new ValueEventListener() {
+                @Override
+                public void onDataChange(@NonNull DataSnapshot snapshot) {
+                    String foundId = snapshot.child("deviceId").getValue(String.class);
+                    if (TextUtils.isEmpty(foundId)) {
+                        callback.onResult(null);
+                        return;
+                    }
+                    rootRef.child("devices").child(foundId).child("linked")
+                            .addListenerForSingleValueEvent(new ValueEventListener() {
+                                @Override
+                                public void onDataChange(@NonNull DataSnapshot linkedSnap) {
+                                    if (Boolean.TRUE.equals(linkedSnap.getValue(Boolean.class))) {
+                                        PrefsHelper prefs = new PrefsHelper(appContext);
+                                        prefs.setDeviceId(foundId);
+                                        prefs.setOnboardingDone(true);
+                                        prefs.setSetupComplete(true);
+                                        setupPresence(foundId);
+                                        callback.onResult(foundId);
+                                    } else {
+                                        callback.onResult(null);
+                                    }
+                                }
+
+                                @Override
+                                public void onCancelled(@NonNull DatabaseError error) {
+                                    callback.onResult(null);
+                                }
+                            });
+                }
+
+                @Override
+                public void onCancelled(@NonNull DatabaseError error) {
+                    callback.onResult(null);
+                }
+            });
+        });
     }
 
-    public void setMultiSchedules(@NonNull List<String> schedules) {
-        JSONArray arr = new JSONArray();
-        for (String s : schedules) arr.put(s);
-        prefs.edit().putString(KEY_MULTI_SCHEDULES, arr.toString()).apply();
-    }
+    public void setupPresence(@NonNull String deviceId) {
+        if (TextUtils.isEmpty(deviceId)) return;
+        forceGoOnline();
+        saveHardwareDeviceBackup(deviceId);
 
-    @NonNull
-    public List<String> getMultiSchedules() {
-        List<String> list = new ArrayList<>();
-        String json = prefs.getString(KEY_MULTI_SCHEDULES, "[]");
-        try {
-            JSONArray arr = new JSONArray(json);
-            for (int i = 0; i < arr.length(); i++) {
-                list.add(arr.getString(i));
+        if (presenceListener != null && deviceId.equals(presenceDeviceId)) {
+            updateLastSeen(deviceId);
+            return;
+        }
+
+        DatabaseReference connectedRef = FirebaseDatabase.getInstance().getReference(".info/connected");
+        if (presenceListener != null) {
+            try { connectedRef.removeEventListener(presenceListener); } catch (Exception ignored) {}
+        }
+
+        presenceDeviceId = deviceId;
+        final DatabaseReference deviceRef = rootRef.child("devices").child(deviceId);
+
+        presenceListener = new ValueEventListener() {
+            @Override
+            public void onDataChange(@NonNull DataSnapshot snapshot) {
+                Boolean connected = snapshot.getValue(Boolean.class);
+                if (Boolean.TRUE.equals(connected)) {
+                    deviceRef.child("online").onDisconnect().setValue(false);
+                    deviceRef.child("lastSeen").onDisconnect().setValue(ServerValue.TIMESTAMP);
+
+                    Map<String, Object> onlineMap = new HashMap<>();
+                    onlineMap.put("online", true);
+                    onlineMap.put("lastSeen", ServerValue.TIMESTAMP);
+                    deviceRef.updateChildren(onlineMap);
+                }
             }
-        } catch (Exception ignored) {}
-        return list;
+
+            @Override
+            public void onCancelled(@NonNull DatabaseError error) {}
+        };
+        connectedRef.addValueEventListener(presenceListener);
     }
 
-    @NonNull
-    public Set<String> getStudyApps() {
-        Set<String> saved = prefs.getStringSet(KEY_STUDY_APPS, null);
-        return saved != null ? new HashSet<>(saved) : new HashSet<>();
-    }
-    public void setStudyApps(@NonNull Set<String> apps) {
-        prefs.edit().putStringSet(KEY_STUDY_APPS, new HashSet<>(apps)).apply();
-    }
-
-    public boolean isGuardSettingsEnabled() { return prefs.getBoolean(KEY_GUARD_SETTINGS, true); }
-    public void setGuardSettingsEnabled(boolean enabled) { prefs.edit().putBoolean(KEY_GUARD_SETTINGS, enabled).apply(); }
-
-    public boolean isGuardPlayStoreEnabled() { return prefs.getBoolean(KEY_GUARD_PLAYSTORE, false); }
-    public void setGuardPlayStoreEnabled(boolean enabled) { prefs.edit().putBoolean(KEY_GUARD_PLAYSTORE, enabled).apply(); }
-
-    public boolean isAutoLockNewApps() { return prefs.getBoolean(KEY_AUTO_LOCK_NEW, false); }
-    public void setAutoLockNewApps(boolean enabled) { prefs.edit().putBoolean(KEY_AUTO_LOCK_NEW, enabled).apply(); }
-
-    public void setTodayBonusMin(String todayDate, int bonusMin) {
-        prefs.edit().putString(KEY_BONUS_DATE, todayDate).putInt(KEY_BONUS_MIN, bonusMin).apply();
+    public void ensureSignedIn(@Nullable AuthCallback callback) {
+        if (auth.getCurrentUser() != null) {
+            if (callback != null) callback.onComplete(true);
+            return;
+        }
+        auth.signInAnonymously()
+                .addOnSuccessListener(r -> { if (callback != null) callback.onComplete(true); })
+                .addOnFailureListener(e -> {
+                    Log.e(TAG, "Auth failed: " + e.getMessage());
+                    if (callback != null) callback.onComplete(false);
+                });
     }
 
-    public int getTodayBonusMin(String todayDate) {
-        if (!todayDate.equals(prefs.getString(KEY_BONUS_DATE, ""))) return 0;
-        return prefs.getInt(KEY_BONUS_MIN, 0);
+    public void verifyAndLinkCode(@NonNull String code, @NonNull String deviceName, @NonNull LinkCallback callback) {
+        DatabaseReference codeRef = rootRef.child("linkCodes").child(code);
+        codeRef.addListenerForSingleValueEvent(new ValueEventListener() {
+            @Override
+            public void onDataChange(@NonNull DataSnapshot snapshot) {
+                if (!snapshot.exists()) {
+                    callback.onFailure("Invalid or expired link code");
+                    return;
+                }
+
+                Boolean used = snapshot.child("used").getValue(Boolean.class);
+                if (Boolean.TRUE.equals(used)) {
+                    callback.onFailure("This link code has already been used");
+                    return;
+                }
+
+                Long expiresAt = snapshot.child("expiresAt").getValue(Long.class);
+                if (expiresAt != null && expiresAt > 0 && System.currentTimeMillis() > expiresAt) {
+                    callback.onFailure("Link code expired. Please generate a new code");
+                    return;
+                }
+
+                String deviceId = snapshot.child("deviceId").exists()
+                        ? snapshot.child("deviceId").getValue(String.class)
+                        : (snapshot.getValue() instanceof String ? snapshot.getValue(String.class) : null);
+
+                if (TextUtils.isEmpty(deviceId)) {
+                    String uid = auth.getCurrentUser() != null ? auth.getCurrentUser().getUid() : code;
+                    deviceId = "dev_" + uid.substring(0, Math.min(10, uid.length()));
+                }
+
+                final String finalDeviceId = deviceId;
+                Map<String, Object> meta = new HashMap<>();
+                meta.put("deviceName", deviceName);
+                meta.put("linked", true);
+                meta.put("online", true);
+                meta.put("lastSeen", ServerValue.TIMESTAMP);
+
+                rootRef.child("devices").child(finalDeviceId).updateChildren(meta)
+                        .addOnSuccessListener(unused -> {
+                            Map<String, Object> codeUpdate = new HashMap<>();
+                            codeUpdate.put("used", true);
+                            codeUpdate.put("deviceId", finalDeviceId);
+                            codeRef.updateChildren(codeUpdate);
+                            rootRef.child("link_codes").child(code).updateChildren(codeUpdate);
+                            setupPresence(finalDeviceId);
+                            uploadEvent(finalDeviceId, AppInfoHelper.getTodayDateKey(),
+                                    "DEVICE_LINKED", "Device Linked", deviceName + " linked to parent account");
+                            callback.onSuccess(finalDeviceId);
+                        })
+                        .addOnFailureListener(e -> callback.onFailure("Failed: " + e.getMessage()));
+            }
+
+            @Override
+            public void onCancelled(@NonNull DatabaseError error) {
+                callback.onFailure("Database error: " + error.getMessage());
+            }
+        });
     }
 
-    public void addApprovedBonusMin(String todayDate, int addMin) {
-        setTodayBonusMin(todayDate, getTodayBonusMin(todayDate) + addMin);
+    public void listenToSettings(@NonNull String deviceId, @NonNull ValueEventListener listener) {
+        rootRef.child("settings").child(deviceId).addValueEventListener(listener);
     }
 
-    public int incrementWrongPinCount() {
-        int c = prefs.getInt(KEY_WRONG_PIN_COUNT, 0) + 1;
-        prefs.edit().putInt(KEY_WRONG_PIN_COUNT, c).apply();
-        return c;
+    public void removeSettingsListener(@NonNull String deviceId, @NonNull ValueEventListener listener) {
+        rootRef.child("settings").child(deviceId).removeEventListener(listener);
     }
 
-    public void resetWrongPinCount() { prefs.edit().putInt(KEY_WRONG_PIN_COUNT, 0).apply(); }
-
-    public boolean isBlockAdultSitesEnabled() { return prefs.getBoolean(KEY_BLOCK_ADULT_SITES, true); }
-    public void setBlockAdultSitesEnabled(boolean enabled) { prefs.edit().putBoolean(KEY_BLOCK_ADULT_SITES, enabled).apply(); }
-
-    @NonNull
-    public Set<String> getBlockedDomains() {
-        Set<String> set = prefs.getStringSet(KEY_BLOCKED_DOMAINS, null);
-        return set != null ? new HashSet<>(set) : new HashSet<>();
-    }
-    public void setBlockedDomains(@NonNull Set<String> domains) {
-        prefs.edit().putStringSet(KEY_BLOCKED_DOMAINS, new HashSet<>(domains)).apply();
+    public void listenToCommands(@NonNull String deviceId, @NonNull ValueEventListener listener) {
+        rootRef.child("commands").child(deviceId).addValueEventListener(listener);
     }
 
-    @NonNull
-    public Set<String> getBlockedWebCategories() {
-        Set<String> set = prefs.getStringSet(KEY_BLOCKED_WEB_CATEGORIES, null);
-        return set != null ? new HashSet<>(set) : new HashSet<>();
-    }
-    public void setBlockedWebCategories(@NonNull Set<String> categories) {
-        prefs.edit().putStringSet(KEY_BLOCKED_WEB_CATEGORIES, new HashSet<>(categories)).apply();
+    public void removeCommandsListener(@NonNull String deviceId, @NonNull ValueEventListener listener) {
+        rootRef.child("commands").child(deviceId).removeEventListener(listener);
     }
 
-    public boolean isWebWhitelistMode() { return prefs.getBoolean(KEY_WEB_WHITELIST_MODE, false); }
-    public void setWebWhitelistMode(boolean enabled) { prefs.edit().putBoolean(KEY_WEB_WHITELIST_MODE, enabled).apply(); }
-
-    public int getWebTimeLimitMin() { return prefs.getInt(KEY_WEB_TIME_LIMIT_MIN, 0); }
-    public void setWebTimeLimitMin(int minutes) { prefs.edit().putInt(KEY_WEB_TIME_LIMIT_MIN, minutes).apply(); }
-
-    public long getTodayWebSeconds(String todayDate) {
-        if (!todayDate.equals(prefs.getString(KEY_WEB_USED_DATE, ""))) return 0L;
-        return prefs.getLong(KEY_WEB_USED_SECONDS, 0L);
+    public void listenToLockCommand(@NonNull String deviceId, @NonNull ValueEventListener listener) {
+        rootRef.child("commands").child(deviceId).child("lock").addValueEventListener(listener);
     }
 
-    public void addTodayWebSeconds(String todayDate, long addSec) {
-        prefs.edit().putString(KEY_WEB_USED_DATE, todayDate)
-                .putLong(KEY_WEB_USED_SECONDS, getTodayWebSeconds(todayDate) + addSec).apply();
+    public void removeLockListener(@NonNull String deviceId, @NonNull ValueEventListener listener) {
+        rootRef.child("commands").child(deviceId).child("lock").removeEventListener(listener);
     }
 
-    public boolean isBlockUnknownCallsEnabled() { return prefs.getBoolean(KEY_BLOCK_UNKNOWN_CALLS, false); }
-    public void setBlockUnknownCallsEnabled(boolean enabled) { prefs.edit().putBoolean(KEY_BLOCK_UNKNOWN_CALLS, enabled).apply(); }
-
-    public int getReelsQuotaMin() { return prefs.getInt(KEY_REELS_QUOTA_MIN, 0); }
-    public void setReelsQuotaMin(int minutes) { prefs.edit().putInt(KEY_REELS_QUOTA_MIN, minutes).apply(); }
-
-    public long getTodayReelsMin() { return prefs.getLong(KEY_TODAY_REELS_MIN, 0L); }
-    public void setTodayReelsMin(long minutes) { prefs.edit().putLong(KEY_TODAY_REELS_MIN, minutes).apply(); }
-
-    public long getTodayReelsSeconds(String todayDate) {
-        if (!todayDate.equals(prefs.getString(KEY_REELS_DATE, ""))) return 0L;
-        return prefs.getLong(KEY_REELS_SECONDS, 0L);
+    public void resetLockCommand(@NonNull String deviceId) {
+        rootRef.child("commands").child(deviceId).child("lock").setValue(false);
     }
 
-    public void addTodayReelsSeconds(String todayDate, long addSec) {
-        long updated = getTodayReelsSeconds(todayDate) + addSec;
-        prefs.edit().putString(KEY_REELS_DATE, todayDate)
-                .putLong(KEY_REELS_SECONDS, updated)
-                .putLong(KEY_TODAY_REELS_MIN, updated / 60L).apply();
+    public void listenToSirenCommand(@NonNull String deviceId, @NonNull ValueEventListener listener) {
+        rootRef.child("commands").child(deviceId).child("siren").addValueEventListener(listener);
     }
 
-    @NonNull
-    public Set<String> getPendingApprovalApps() {
-        Set<String> set = prefs.getStringSet(KEY_PENDING_APPROVAL_APPS, null);
-        return set != null ? new HashSet<>(set) : new HashSet<>();
-    }
-    public void addPendingApprovalApp(String packageName) {
-        Set<String> set = getPendingApprovalApps();
-        set.add(packageName);
-        prefs.edit().putStringSet(KEY_PENDING_APPROVAL_APPS, set).apply();
-    }
-    public void removePendingApprovalApp(String packageName) {
-        Set<String> set = getPendingApprovalApps();
-        set.remove(packageName);
-        prefs.edit().putStringSet(KEY_PENDING_APPROVAL_APPS, set).apply();
+    public void removeSirenListener(@NonNull String deviceId, @NonNull ValueEventListener listener) {
+        rootRef.child("commands").child(deviceId).child("siren").removeEventListener(listener);
     }
 
-    public boolean isInstantBlockEnabled() { return prefs.getBoolean(KEY_INSTANT_BLOCK, false); }
-    public void setInstantBlockEnabled(boolean enabled) { prefs.edit().putBoolean(KEY_INSTANT_BLOCK, enabled).commit(); }
-
-    public boolean isMonitorAllNotificationsEnabled() { return prefs.getBoolean(KEY_MONITOR_ALL_NOTIFS, true); }
-    public void setMonitorAllNotificationsEnabled(boolean enabled) { prefs.edit().putBoolean(KEY_MONITOR_ALL_NOTIFS, enabled).apply(); }
-
-    @NonNull
-    public Set<String> getAlertKeywords() {
-        Set<String> set = prefs.getStringSet(KEY_ALERT_KEYWORDS, null);
-        return set != null ? new HashSet<>(set) : new HashSet<>();
-    }
-    public void setAlertKeywords(@NonNull Set<String> keywords) {
-        prefs.edit().putStringSet(KEY_ALERT_KEYWORDS, new HashSet<>(keywords)).apply();
+    public void resetSirenCommand(@NonNull String deviceId) {
+        rootRef.child("commands").child(deviceId).child("siren").setValue(false);
     }
 
-    public long getLastAlertedContactId() { return prefs.getLong(KEY_LAST_CONTACT_ID, -1L); }
-    public void setLastAlertedContactId(long id) { prefs.edit().putLong(KEY_LAST_CONTACT_ID, id).apply(); }
-
-    public long getLastSyncedSmsId() { return prefs.getLong(KEY_LAST_SMS_ID, -1L); }
-    public void setLastSyncedSmsId(long id) { prefs.edit().putLong(KEY_LAST_SMS_ID, id).apply(); }
-
-    public boolean isBlockNetworkTogglesEnabled() {
-        return isBlockWifiToggleEnabled() || isBlockDataToggleEnabled() || prefs.getBoolean(KEY_BLOCK_NETWORK_TOGGLES, true);
+    public void listenToSafeZone(@NonNull String deviceId, @NonNull ValueEventListener listener) {
+        rootRef.child("settings").child(deviceId).child("safeZone").addValueEventListener(listener);
     }
-    public void setBlockNetworkTogglesEnabled(boolean enabled) { prefs.edit().putBoolean(KEY_BLOCK_NETWORK_TOGGLES, enabled).apply(); }
 
-    public boolean isBlockWifiToggleEnabled() { return prefs.getBoolean(KEY_BLOCK_WIFI_TOGGLE, true); }
-    public void setBlockWifiToggleEnabled(boolean enabled) { prefs.edit().putBoolean(KEY_BLOCK_WIFI_TOGGLE, enabled).apply(); }
+    public void removeSafeZoneListener(@NonNull String deviceId, @NonNull ValueEventListener listener) {
+        rootRef.child("settings").child(deviceId).child("safeZone").removeEventListener(listener);
+    }
 
-    public boolean isBlockDataToggleEnabled() { return prefs.getBoolean(KEY_BLOCK_DATA_TOGGLE, true); }
-    public void setBlockDataToggleEnabled(boolean enabled) { prefs.edit().putBoolean(KEY_BLOCK_DATA_TOGGLE, enabled).apply(); }
+    public void listenToAppUpdateConfig(@NonNull ValueEventListener listener) {
+        rootRef.child("updates").child("childApp").addValueEventListener(listener);
+    }
 
-    public boolean isBlockPowerMenuEnabled() { return prefs.getBoolean(KEY_BLOCK_POWER_MENU, true); }
-    public void setBlockPowerMenuEnabled(boolean enabled) { prefs.edit().putBoolean(KEY_BLOCK_POWER_MENU, enabled).apply(); }
+    public void removeAppUpdateConfigListener(@NonNull ValueEventListener listener) {
+        rootRef.child("updates").child("childApp").removeEventListener(listener);
+    }
 
-    public boolean isPreventUninstallEnabled() { return prefs.getBoolean(KEY_PREVENT_UNINSTALL, true); }
-    public void setPreventUninstallEnabled(boolean enabled) { prefs.edit().putBoolean(KEY_PREVENT_UNINSTALL, enabled).apply(); }
+    public void uploadInstalledApps(@NonNull String deviceId, @NonNull Map<String, String> apps) {
+        Map<String, Object> sanitizedMap = new HashMap<>();
+        for (Map.Entry<String, String> entry : apps.entrySet()) {
+            sanitizedMap.put(sanitizePackageKey(entry.getKey()), entry.getValue());
+        }
+        rootRef.child("devices").child(deviceId).child("apps").setValue(sanitizedMap);
+    }
 
-    public boolean isBlockQuickSettingsIconsEnabled() { return prefs.getBoolean(KEY_BLOCK_QS_ICONS, true); }
-    public void setBlockQuickSettingsIconsEnabled(boolean enabled) { prefs.edit().putBoolean(KEY_BLOCK_QS_ICONS, enabled).apply(); }
+    public void uploadSingleApp(@NonNull String deviceId, @NonNull String packageName,
+                                @NonNull String appName, @Nullable WriteCallback cb) {
+        rootRef.child("devices").child(deviceId).child("apps")
+                .child(sanitizePackageKey(packageName)).setValue(appName)
+                .addOnCompleteListener(t -> { if (cb != null) cb.onDone(t.isSuccessful()); });
+    }
 
-    public boolean isBlockGoogleSearchEnabled() { return prefs.getBoolean(KEY_BLOCK_GOOGLE_SEARCH, false); }
-    public void setBlockGoogleSearchEnabled(boolean enabled) { prefs.edit().putBoolean(KEY_BLOCK_GOOGLE_SEARCH, enabled).apply(); }
+    public void uploadSingleApp(@NonNull String deviceId, @NonNull String packageName, @NonNull String appName) {
+        uploadSingleApp(deviceId, packageName, appName, null);
+    }
 
-    public String getUpdateApkUrl() { return prefs.getString(KEY_UPDATE_APK_URL, ""); }
-    public void setUpdateApkUrl(String url) { prefs.edit().putString(KEY_UPDATE_APK_URL, url).apply(); }
+    public void uploadUsageReport(@NonNull String deviceId, @NonNull String date, @NonNull Map<String, Long> usageMap) {
+        Map<String, Object> sanitizedMap = new HashMap<>();
+        for (Map.Entry<String, Long> entry : usageMap.entrySet()) {
+            sanitizedMap.put(sanitizePackageKey(entry.getKey()), entry.getValue());
+        }
+        rootRef.child("devices").child(deviceId).child("usage").child(date).setValue(sanitizedMap);
+    }
 
-    public int getLastUpdateVer() { return prefs.getInt(KEY_LAST_UPDATE_VER, 0); }
-    public void setLastUpdateVer(int ver) { prefs.edit().putInt(KEY_LAST_UPDATE_VER, ver).apply(); }
+    public void updateLastSeen(@NonNull String deviceId) {
+        updateLastSeen(deviceId, null);
+    }
+
+    public void updateLastSeen(@NonNull String deviceId, @Nullable WriteCallback cb) {
+        if (TextUtils.isEmpty(deviceId)) {
+            if (cb != null) cb.onDone(false);
+            return;
+        }
+        Map<String, Object> data = new HashMap<>();
+        data.put("online", true);
+        data.put("lastSeen", ServerValue.TIMESTAMP);
+        rootRef.child("devices").child(deviceId).updateChildren(data)
+                .addOnCompleteListener(t -> { if (cb != null) cb.onDone(t.isSuccessful()); });
+    }
+
+    public void uploadTelemetry(@NonNull String deviceId, int batteryPercent,
+                                boolean charging, @NonNull String networkType) {
+        if (TextUtils.isEmpty(deviceId)) return;
+        Map<String, Object> data = new HashMap<>();
+        data.put("battery", batteryPercent);
+        data.put("charging", charging);
+        data.put("network", networkType);
+        data.put("time", ServerValue.TIMESTAMP);
+        rootRef.child("devices").child(deviceId).child("telemetry").setValue(data);
+    }
+
+    public void uploadLocation(@NonNull String deviceId, double lat, double lng,
+                               float accuracy, @NonNull String dateKey, boolean saveToHistory) {
+        if (TextUtils.isEmpty(deviceId)) return;
+        Map<String, Object> loc = new HashMap<>();
+        loc.put("lat", lat);
+        loc.put("lng", lng);
+        loc.put("accuracy", accuracy);
+        loc.put("time", ServerValue.TIMESTAMP);
+        rootRef.child("devices").child(deviceId).child("location").setValue(loc);
+
+        if (saveToHistory) {
+            Map<String, Object> pt = new HashMap<>();
+            pt.put("lat", lat);
+            pt.put("lng", lng);
+            pt.put("time", ServerValue.TIMESTAMP);
+            rootRef.child("devices").child(deviceId).child("locationHistory").child(dateKey).push().setValue(pt);
+        }
+    }
+
+    public void sendSosAlert(@NonNull String deviceId, double lat, double lng, boolean hasLocation) {
+        if (TextUtils.isEmpty(deviceId)) return;
+        String msg = hasLocation
+                ? String.format(Locale.US, "🚨 জরুরি SOS! শিশু সাহায্য চেয়েছে! (%.5f, %.5f)", lat, lng)
+                : "🚨 জরুরি SOS! শিশু আপনার সাহায্য চেয়েছে!";
+        sendAlert(deviceId, "SOS_EMERGENCY", msg);
+    }
+
+    public void sendAlert(@NonNull String deviceId, @NonNull String type, @NonNull String message) {
+        sendAlert(deviceId, type, message, null);
+    }
+
+    public void sendAlert(@NonNull String deviceId, @NonNull String type,
+                          @NonNull String message, @Nullable WriteCallback cb) {
+        if (TextUtils.isEmpty(deviceId)) {
+            if (cb != null) cb.onDone(false);
+            return;
+        }
+        DatabaseReference alertRef = rootRef.child("devices").child(deviceId).child("alerts").push();
+        Map<String, Object> alertData = new HashMap<>();
+        alertData.put("type", type);
+        alertData.put("message", message);
+        alertData.put("time", ServerValue.TIMESTAMP);
+        alertRef.setValue(alertData).addOnCompleteListener(t -> {
+            if (cb != null) cb.onDone(t.isSuccessful());
+        });
+
+        uploadEvent(deviceId, AppInfoHelper.getTodayDateKey(), type, formatEventTitle(type), message);
+    }
+
+    private String formatEventTitle(String type) {
+        if (type == null) return "Activity";
+        if (type.contains("SOS")) return "SOS Emergency";
+        if (type.contains("TAMPER")) return "Security / Tamper Alert";
+        if (type.contains("GEOFENCE")) return "Geofence Alert";
+        if (type.contains("WEB")) return "Website Blocked";
+        if (type.contains("NEW_APP")) return "App Installed";
+        if (type.contains("THREAT") || type.contains("SOCIAL")) return "Social Content Alert";
+        if (type.contains("IMAGE")) return "Inappropriate Image";
+        if (type.contains("CALL")) return "Call Event";
+        if (type.contains("LIMIT")) return "Time Limit";
+        if (type.contains("CONTACT")) return "New Contact Added";
+        return type.replace("_", " ");
+    }
+
+    public void uploadEvent(@NonNull String deviceId, @NonNull String date,
+                            @NonNull String category, @NonNull String title, @NonNull String details) {
+        if (TextUtils.isEmpty(deviceId)) return;
+        DatabaseReference ref = rootRef.child("devices").child(deviceId)
+                .child("events").child(date).push();
+        Map<String, Object> map = new HashMap<>();
+        map.put("category", category);
+        map.put("title", title);
+        map.put("details", details);
+        map.put("timestamp", ServerValue.TIMESTAMP);
+        ref.setValue(map);
+    }
+
+    public void sendTimeRequest(@NonNull String deviceId, @NonNull String packageName,
+                                @NonNull String appName, @NonNull String reason) {
+        if (TextUtils.isEmpty(deviceId)) return;
+        DatabaseReference reqRef = rootRef.child("requests").child(deviceId).push();
+        Map<String, Object> data = new HashMap<>();
+        data.put("packageName", packageName);
+        data.put("appName", appName);
+        data.put("reason", reason);
+        data.put("minutes", 15);
+        data.put("status", "PENDING");
+        data.put("time", ServerValue.TIMESTAMP);
+        reqRef.setValue(data);
+
+        sendAlert(deviceId, "TIME_REQUEST",
+                "শিশু " + (TextUtils.isEmpty(appName) ? "ফোন" : appName) + "-এর জন্য +১৫ মিনিট সময় চেয়েছে।");
+    }
+
+    public void listenToTimeRequests(@NonNull String deviceId, @NonNull ValueEventListener listener) {
+        rootRef.child("requests").child(deviceId).addValueEventListener(listener);
+    }
+
+    public void removeTimeRequestsListener(@NonNull String deviceId, @NonNull ValueEventListener listener) {
+        rootRef.child("requests").child(deviceId).removeEventListener(listener);
+    }
+
+    public void markRequestConsumed(@NonNull String deviceId, @NonNull String requestId) {
+        rootRef.child("requests").child(deviceId).child(requestId).child("status").setValue("CONSUMED");
+    }
+
+    public void autoAddBlockedApp(@NonNull String deviceId, @NonNull String packageName) {
+        DatabaseReference blockedRef = rootRef.child("settings").child(deviceId).child("blockedApps");
+        blockedRef.addListenerForSingleValueEvent(new ValueEventListener() {
+            @Override public void onDataChange(@NonNull DataSnapshot snapshot) {
+                List<String> list = new ArrayList<>();
+                for (DataSnapshot c : snapshot.getChildren()) {
+                    Object v = c.getValue();
+                    if (v instanceof String) list.add((String) v);
+                    else if (v instanceof Boolean && Boolean.TRUE.equals(v) && c.getKey() != null) {
+                        list.add(unsanitizePackageKey(c.getKey()));
+                    }
+                }
+                if (!list.contains(packageName)) {
+                    list.add(packageName);
+                    blockedRef.setValue(list);
+                }
+            }
+            @Override public void onCancelled(@NonNull DatabaseError error) {}
+        });
+    }
+
+    public void logTamperAudit(@NonNull String deviceId, @NonNull String eventType, @NonNull String details) {
+        logTamperAudit(deviceId, eventType, details, null);
+    }
+
+    public void logTamperAudit(@NonNull String deviceId, @NonNull String eventType,
+                               @NonNull String details, @Nullable WriteCallback cb) {
+        if (TextUtils.isEmpty(deviceId)) {
+            if (cb != null) cb.onDone(false);
+            return;
+        }
+        Map<String, Object> entry = new HashMap<>();
+        entry.put("type", eventType);
+        entry.put("details", details);
+        entry.put("time", ServerValue.TIMESTAMP);
+        rootRef.child("devices").child(deviceId).child("auditLog").push().setValue(entry);
+        sendAlert(deviceId, eventType, details, cb);
+    }
+
+    public void uploadChatMessage(@NonNull String deviceId, @NonNull String date,
+                                  @NonNull String appName, @NonNull String pkg,
+                                  @NonNull String chatPartner, @NonNull String sender,
+                                  @NonNull String message, @NonNull String direction,
+                                  @NonNull String mediaType, @Nullable String mediaData,
+                                  long timestamp) {
+        if (TextUtils.isEmpty(deviceId)) return;
+        DatabaseReference chatRef = rootRef.child("devices").child(deviceId)
+                .child("chats").child(date).push();
+
+        Map<String, Object> map = new HashMap<>();
+        map.put("app", appName);
+        map.put("package", sanitizePackageKey(pkg));
+        map.put("chatPartner", TextUtils.isEmpty(chatPartner) ? sender : chatPartner);
+        map.put("sender", sender);
+        map.put("message", message);
+        map.put("direction", direction);
+        map.put("mediaType", mediaType);
+        if (!TextUtils.isEmpty(mediaData)) {
+            map.put("mediaData", mediaData);
+        }
+        map.put("wasDeleted", false);
+        map.put("timestamp", timestamp);
+
+        chatRef.setValue(map);
+    }
+
+    public void markMessageAsDeleted(@NonNull String deviceId, @NonNull String date, @NonNull String senderName) {
+        if (TextUtils.isEmpty(deviceId)) return;
+        DatabaseReference chatRef = rootRef.child("devices").child(deviceId).child("chats").child(date);
+        chatRef.orderByChild("sender").equalTo(senderName).limitToLast(1)
+                .addListenerForSingleValueEvent(new ValueEventListener() {
+                    @Override
+                    public void onDataChange(@NonNull DataSnapshot snapshot) {
+                        for (DataSnapshot c : snapshot.getChildren()) {
+                            c.getRef().child("wasDeleted").setValue(true);
+                        }
+                    }
+                    @Override
+                    public void onCancelled(@NonNull DatabaseError error) {}
+                });
+    }
+
+    public void uploadNotificationLog(@NonNull String deviceId, @NonNull String date,
+                                      @NonNull String pkg, @NonNull String appName,
+                                      @NonNull String title, @NonNull String text, long timestamp) {
+        if (TextUtils.isEmpty(deviceId)) return;
+        DatabaseReference ref = rootRef.child("devices").child(deviceId)
+                .child("notifications").child(date).push();
+        Map<String, Object> map = new HashMap<>();
+        map.put("package", sanitizePackageKey(pkg));
+        map.put("appName", appName);
+        map.put("title", title);
+        map.put("text", text);
+        map.put("timestamp", timestamp);
+        ref.setValue(map);
+    }
+
+    public void uploadSocialAlert(@NonNull String deviceId, @NonNull String date,
+                                  @NonNull String appName, @NonNull String partner,
+                                  @NonNull String content, @NonNull String matchedKeyword,
+                                  @NonNull String source, long timestamp) {
+        if (TextUtils.isEmpty(deviceId)) return;
+        DatabaseReference ref = rootRef.child("devices").child(deviceId)
+                .child("socialAlerts").child(date).push();
+        Map<String, Object> map = new HashMap<>();
+        map.put("app", appName);
+        map.put("partner", partner);
+        map.put("content", content);
+        map.put("keyword", matchedKeyword);
+        map.put("source", source);
+        map.put("timestamp", timestamp);
+        ref.setValue(map);
+
+        sendAlert(deviceId, "SOCIAL_CONTENT_ALERT",
+                "🚨 [" + appName + " • " + matchedKeyword + "] " + partner + ": " + content);
+    }
+
+    public void uploadFlaggedImage(@NonNull String deviceId, @NonNull String date,
+                                   @NonNull String fileName, @NonNull String folderSource,
+                                   int riskScore, @NonNull String reason,
+                                   @NonNull String base64Thumb, long timestamp) {
+        if (TextUtils.isEmpty(deviceId)) return;
+        DatabaseReference ref = rootRef.child("devices").child(deviceId)
+                .child("flaggedImages").child(date).push();
+        Map<String, Object> map = new HashMap<>();
+        map.put("fileName", fileName);
+        map.put("source", folderSource);
+        map.put("riskScore", riskScore);
+        map.put("reason", reason);
+        map.put("imageData", base64Thumb);
+        map.put("timestamp", timestamp);
+        ref.setValue(map);
+
+        sendAlert(deviceId, "INAPPROPRIATE_IMAGE",
+                "⚠️ সন্দেহজনক ছবি শনাক্ত (" + folderSource + ", স্কোর " + riskScore + "%): " + fileName);
+    }
+
+    public void uploadWebLog(@NonNull String deviceId, @NonNull String date,
+                             @NonNull String url, boolean blocked, @NonNull String reason) {
+        if (TextUtils.isEmpty(deviceId)) return;
+        DatabaseReference webRef = rootRef.child("devices").child(deviceId)
+                .child("webHistory").child(date).push();
+
+        Map<String, Object> map = new HashMap<>();
+        map.put("url", url);
+        map.put("blocked", blocked);
+        map.put("reason", reason);
+        map.put("timestamp", ServerValue.TIMESTAMP);
+
+        webRef.setValue(map);
+    }
+
+    public void uploadYoutubeLog(@NonNull String deviceId, @NonNull String date,
+                                 @NonNull String title, @NonNull String channelOrQuery,
+                                 @NonNull String eventType) {
+        if (TextUtils.isEmpty(deviceId)) return;
+        DatabaseReference ytRef = rootRef.child("devices").child(deviceId)
+                .child("youtubeHistory").child(date).push();
+
+        Map<String, Object> map = new HashMap<>();
+        map.put("title", title);
+        map.put("channelOrQuery", channelOrQuery);
+        map.put("type", eventType);
+        map.put("timestamp", ServerValue.TIMESTAMP);
+
+        ytRef.setValue(map);
+    }
+
+    public void uploadCallLog(@NonNull String deviceId, @NonNull String date,
+                              @NonNull String number, @NonNull String name,
+                              @NonNull String callType, long durationSeconds, long timestamp) {
+        uploadCallLog(deviceId, date, number, name, callType, durationSeconds, timestamp, null);
+    }
+
+    public void uploadCallLog(@NonNull String deviceId, @NonNull String date,
+                              @NonNull String number, @NonNull String name,
+                              @NonNull String callType, long durationSeconds, long timestamp,
+                              @Nullable WriteCallback cb) {
+        if (TextUtils.isEmpty(deviceId)) {
+            if (cb != null) cb.onDone(false);
+            return;
+        }
+        DatabaseReference callRef = rootRef.child("devices").child(deviceId)
+                .child("callLogs").child(date).push();
+
+        Map<String, Object> map = new HashMap<>();
+        map.put("number", number);
+        map.put("name", name);
+        map.put("type", callType);
+        map.put("durationSeconds", durationSeconds);
+        map.put("timestamp", timestamp);
+
+        callRef.setValue(map).addOnCompleteListener(t -> {
+            if (cb != null) cb.onDone(t.isSuccessful());
+        });
+    }
+
+    public void uploadSmsLog(@NonNull String deviceId, @NonNull String date,
+                             @NonNull String number, @NonNull String contactName,
+                             @NonNull String body, @NonNull String direction,
+                             long timestamp, @Nullable WriteCallback cb) {
+        if (TextUtils.isEmpty(deviceId)) {
+            if (cb != null) cb.onDone(false);
+            return;
+        }
+        DatabaseReference smsRef = rootRef.child("devices").child(deviceId)
+                .child("smsLogs").child(date).push();
+
+        Map<String, Object> map = new HashMap<>();
+        map.put("number", number);
+        map.put("name", contactName);
+        map.put("body", body);
+        map.put("direction", direction);
+        map.put("timestamp", timestamp);
+
+        smsRef.setValue(map).addOnCompleteListener(t -> {
+            if (cb != null) cb.onDone(t.isSuccessful());
+        });
+    }
+
+    public void requestNewAppApproval(@NonNull String deviceId, @NonNull String packageName, @NonNull String appName) {
+        if (TextUtils.isEmpty(deviceId)) return;
+        DatabaseReference reqRef = rootRef.child("requests").child(deviceId)
+                .child("appApprovals").child(sanitizePackageKey(packageName));
+
+        Map<String, Object> map = new HashMap<>();
+        map.put("packageName", packageName);
+        map.put("appName", appName);
+        map.put("status", "PENDING");
+        map.put("time", ServerValue.TIMESTAMP);
+
+        reqRef.setValue(map);
+        sendAlert(deviceId, "NEW_APP_INSTALL_REQUEST", "নতুন অ্যাপ অনুমোদনের অনুরোধ: " + appName);
+    }
+
+    public void sendNewContactAlert(@NonNull String deviceId, @NonNull String contactName, @NonNull String phoneNumber) {
+        if (TextUtils.isEmpty(deviceId)) return;
+        sendAlert(deviceId, "NEW_CONTACT_ADDED",
+                "👤 নতুন কন্টাক্ট সেভ করা হয়েছে: " + contactName + " (" + phoneNumber + ")");
+    }
+
+    public void pushLiveFrame(@NonNull String deviceId, @NonNull String channel,
+                              @NonNull String base64Data, @Nullable Map<String, Object> extra) {
+        if (TextUtils.isEmpty(deviceId)) return;
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("data", base64Data);
+        payload.put("seq", System.currentTimeMillis());
+        if (extra != null) payload.putAll(extra);
+        rootRef.child("devices").child(deviceId).child("liveStream").child(channel).setValue(payload);
+    }
+
+    public void updateStreamStatus(@NonNull String deviceId, @NonNull String channel,
+                                   @NonNull String status, @Nullable String info) {
+        if (TextUtils.isEmpty(deviceId)) return;
+        Map<String, Object> map = new HashMap<>();
+        map.put("status", status);
+        if (info != null) map.put("info", info);
+        map.put("time", ServerValue.TIMESTAMP);
+        rootRef.child("devices").child(deviceId).child("liveStream").child(channel + "_status").setValue(map);
+    }
+
+    public void clearLiveStream(@NonNull String deviceId, @NonNull String channel) {
+        if (TextUtils.isEmpty(deviceId)) return;
+        rootRef.child("devices").child(deviceId).child("liveStream").child(channel).removeValue();
+        updateStreamStatus(deviceId, channel, "STOPPED", "Stream stopped");
+    }
+
+    public static String sanitizePackageKey(@NonNull String packageName) {
+        return packageName.replace(".", "_dot_")
+                .replace("#", "_")
+                .replace("$", "_")
+                .replace("[", "_")
+                .replace("]", "_");
+    }
+
+    public static String unsanitizePackageKey(@NonNull String key) {
+        if (key == null) return "";
+        if (key.contains("_dot_")) return key.replace("_dot_", ".");
+        if (key.contains(",")) return key.replace(",", ".");
+        if (!key.contains(".")) return key.replace("_", ".");
+        return key;
+    }
 }
