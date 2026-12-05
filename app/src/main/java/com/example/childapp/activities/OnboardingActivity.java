@@ -2,6 +2,7 @@ package com.example.childapp.activities;
 
 import android.content.Intent;
 import android.os.Bundle;
+import android.text.TextUtils;
 import android.view.View;
 
 import androidx.appcompat.app.AppCompatActivity;
@@ -19,7 +20,6 @@ import com.google.android.material.tabs.TabLayoutMediator;
 import java.util.Arrays;
 import java.util.List;
 
-// [1] OnboardingActivity: 4 slides ViewPager2 + auto-routing
 public class OnboardingActivity extends AppCompatActivity {
 
     private ViewPager2 viewPager;
@@ -32,8 +32,16 @@ public class OnboardingActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         prefsHelper = new PrefsHelper(this);
 
-        // Firebase Anonymous Auth background login
-        new FirebaseHelper(this).ensureSignedIn(null);
+        FirebaseHelper fh = new FirebaseHelper(this);
+        fh.ensureSignedIn(ok -> {
+            if (ok && !prefsHelper.isDeviceLinked()) {
+                fh.tryRestoreDeviceLink(restoredId -> {
+                    if (!TextUtils.isEmpty(restoredId) && !isFinishing() && !isDestroyed()) {
+                        prefsHelper.setOnboardingDone(true);
+                    }
+                });
+            }
+        });
 
         if (prefsHelper.isOnboardingDone()) {
             routeToNextScreen();
