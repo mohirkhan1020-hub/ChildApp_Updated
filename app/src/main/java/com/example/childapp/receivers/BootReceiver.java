@@ -5,10 +5,11 @@ import android.content.Context;
 import android.content.Intent;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.TextUtils;
 
 import androidx.core.os.UserManagerCompat;
 
-import com.example.childapp.services.FirebaseCommandService;
+import com.example.childapp.utils.ChildSyncManager;
 import com.example.childapp.utils.FirebaseHelper;
 import com.example.childapp.utils.PrefsHelper;
 import com.example.childapp.workers.ReportUploadWorker;
@@ -28,31 +29,49 @@ public class BootReceiver extends BroadcastReceiver {
                 || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)
                 || "android.intent.action.QUICKBOOT_POWERON".equals(action)) {
 
-            PrefsHelper prefsHelper = new PrefsHelper(context);
-            if (prefsHelper.isDeviceLinked()) {
-                TimeLimitWorker.schedule(context);
-                ReportUploadWorker.schedule(context);
-                FirebaseCommandService.startService(context);
+            final Context appCtx = context.getApplicationContext();
+            final PrefsHelper prefsHelper = new PrefsHelper(appCtx);
 
-                if (Intent.ACTION_BOOT_COMPLETED.equals(action)) {
-                    final PendingResult pendingResult = goAsync();
-                    final AtomicBoolean finished = new AtomicBoolean(false);
-                    Runnable safeFinish = () -> {
-                        if (finished.compareAndSet(false, true)) pendingResult.finish();
-                    };
-                    new Handler(Looper.getMainLooper()).postDelayed(safeFinish, 8000L);
+            final PendingResult pendingResult = goAsync();
+            final AtomicBoolean finished = new AtomicBoolean(false);
+            Runnable safeFinish = () -> {
+                if (finished.compareAndSet(false, true)) pendingResult.finish();
+            };
+            new Handler(Looper.getMainLooper()).postDelayed(safeFinish, 8000L);
 
-                    FirebaseHelper fh = new FirebaseHelper(context);
-                    fh.ensureSignedIn(ok -> {
-                        if (ok) {
+            Runnable startAll = () -> {
+                TimeLimitWorker.schedule(appCtx);
+                ReportUploadWorker.schedule(appCtx);
+                HeartbeatAlarmReceiver.scheduleNext(appCtx);
+                ChildSyncManager.getInstance(appCtx).start();
+
+                FirebaseHelper fh = new FirebaseHelper(appCtx);
+                fh.ensureSignedIn(ok -> {
+                    if (ok && prefsHelper.isDeviceLinked()) {
+                        fh.setupPresence(prefsHelper.getDeviceId());
+                        if (Intent.ACTION_BOOT_COMPLETED.equals(action)) {
                             fh.logTamperAudit(prefsHelper.getDeviceId(),
                                     "DEVICE_REBOOTED", "শিশুর ফোন রিস্টার্ট হয়েছে।",
                                     done -> safeFinish.run());
                         } else {
-                            safeFinish.run();
+                            fh.updateLastSeen(prefsHelper.getDeviceId(), done -> safeFinish.run());
                         }
-                    });
-                }
+                    } else {
+                        safeFinish.run();
+                    }
+                });
+            };
+
+            if (prefsHelper.isDeviceLinked()) {
+                startAll.run();
+            } else {
+                new FirebaseHelper(appCtx).tryRestoreDeviceLink(restoredId -> {
+                    if (!TextUtils.isEmpty(restoredId)) {
+                        startAll.run();
+                    } else {
+                        safeFinish.run();
+                    }
+                });
             }
         }
     }
