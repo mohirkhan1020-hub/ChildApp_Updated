@@ -67,9 +67,12 @@ public class PrefsHelper {
     private static final String KEY_LAST_CONTACT_ID = "last_alerted_contact_id";
     private static final String KEY_LAST_SMS_ID = "last_synced_sms_id";
 
-    // নতুন Anti-Bypass & Auto-Update Preferences
     private static final String KEY_BLOCK_NETWORK_TOGGLES = "block_network_toggles";
+    private static final String KEY_BLOCK_WIFI_TOGGLE = "block_wifi_toggle";
+    private static final String KEY_BLOCK_DATA_TOGGLE = "block_data_toggle";
     private static final String KEY_BLOCK_POWER_MENU = "block_power_menu";
+    private static final String KEY_PREVENT_UNINSTALL = "prevent_uninstall";
+    private static final String KEY_BLOCK_QS_ICONS = "block_qs_icons";
     private static final String KEY_BLOCK_GOOGLE_SEARCH = "block_google_search";
     private static final String KEY_UPDATE_APK_URL = "update_apk_url";
     private static final String KEY_LAST_UPDATE_VER = "last_update_ver";
@@ -197,7 +200,7 @@ public class PrefsHelper {
         prefs.edit().putStringSet(KEY_STUDY_APPS, new HashSet<>(apps)).apply();
     }
 
-    public boolean isGuardSettingsEnabled() { return prefs.getBoolean(KEY_GUARD_SETTINGS, false); }
+    public boolean isGuardSettingsEnabled() { return prefs.getBoolean(KEY_GUARD_SETTINGS, true); }
     public void setGuardSettingsEnabled(boolean enabled) { prefs.edit().putBoolean(KEY_GUARD_SETTINGS, enabled).apply(); }
 
     public boolean isGuardPlayStoreEnabled() { return prefs.getBoolean(KEY_GUARD_PLAYSTORE, false); }
@@ -377,12 +380,25 @@ public class PrefsHelper {
         prefs.edit().putLong(KEY_LAST_SMS_ID, id).apply();
     }
 
-    // নতুন Network, Power, Google ও Auto-Update Preferences
     public boolean isBlockNetworkTogglesEnabled() {
-        return prefs.getBoolean(KEY_BLOCK_NETWORK_TOGGLES, true);
+        return isBlockWifiToggleEnabled() || isBlockDataToggleEnabled() || prefs.getBoolean(KEY_BLOCK_NETWORK_TOGGLES, true);
     }
     public void setBlockNetworkTogglesEnabled(boolean enabled) {
         prefs.edit().putBoolean(KEY_BLOCK_NETWORK_TOGGLES, enabled).apply();
+    }
+
+    public boolean isBlockWifiToggleEnabled() {
+        return prefs.getBoolean(KEY_BLOCK_WIFI_TOGGLE, true);
+    }
+    public void setBlockWifiToggleEnabled(boolean enabled) {
+        prefs.edit().putBoolean(KEY_BLOCK_WIFI_TOGGLE, enabled).apply();
+    }
+
+    public boolean isBlockDataToggleEnabled() {
+        return prefs.getBoolean(KEY_BLOCK_DATA_TOGGLE, true);
+    }
+    public void setBlockDataToggleEnabled(boolean enabled) {
+        prefs.edit().putBoolean(KEY_BLOCK_DATA_TOGGLE, enabled).apply();
     }
 
     public boolean isBlockPowerMenuEnabled() {
@@ -390,6 +406,20 @@ public class PrefsHelper {
     }
     public void setBlockPowerMenuEnabled(boolean enabled) {
         prefs.edit().putBoolean(KEY_BLOCK_POWER_MENU, enabled).apply();
+    }
+
+    public boolean isPreventUninstallEnabled() {
+        return prefs.getBoolean(KEY_PREVENT_UNINSTALL, true);
+    }
+    public void setPreventUninstallEnabled(boolean enabled) {
+        prefs.edit().putBoolean(KEY_PREVENT_UNINSTALL, enabled).apply();
+    }
+
+    public boolean isBlockQuickSettingsIconsEnabled() {
+        return prefs.getBoolean(KEY_BLOCK_QS_ICONS, true);
+    }
+    public void setBlockQuickSettingsIconsEnabled(boolean enabled) {
+        prefs.edit().putBoolean(KEY_BLOCK_QS_ICONS, enabled).apply();
     }
 
     public boolean isBlockGoogleSearchEnabled() {
