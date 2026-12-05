@@ -43,6 +43,7 @@ public class LinkDeviceActivity extends AppCompatActivity {
         firebaseHelper = new FirebaseHelper(this);
 
         if (prefsHelper.isDeviceLinked()) {
+            firebaseHelper.saveHardwareDeviceBackup(prefsHelper.getDeviceId());
             openDashboardAndClearStack();
             return;
         }
@@ -51,6 +52,16 @@ public class LinkDeviceActivity extends AppCompatActivity {
         etLinkCode = findViewById(R.id.etLinkCode);
         btnLinkDevice = findViewById(R.id.btnLinkDevice);
         progressLinking = findViewById(R.id.progressLinking);
+
+        // Try auto-restoring previous link on same device after update/reinstall
+        setLoading(true);
+        firebaseHelper.tryRestoreDeviceLink(restoredId -> {
+            if (isFinishing() || isDestroyed()) return;
+            setLoading(false);
+            if (!TextUtils.isEmpty(restoredId)) {
+                onLinkedSuccess(restoredId);
+            }
+        });
 
         btnLinkDevice.setOnClickListener(v -> attemptLink());
     }
@@ -77,28 +88,10 @@ public class LinkDeviceActivity extends AppCompatActivity {
             firebaseHelper.verifyAndLinkCode(code, AppInfoHelper.getDeviceName(), new FirebaseHelper.LinkCallback() {
                 @Override
                 public void onSuccess(String deviceId) {
-                    prefsHelper.setDeviceId(deviceId);
-                    prefsHelper.setOnboardingDone(true);
-                    prefsHelper.setSetupComplete(true);
-                    prefsHelper.setLastSyncTime(System.currentTimeMillis());
-
-                    new Thread(() -> {
-                        Map<String, String> apps = AppInfoHelper.getInstalledApps(getApplicationContext());
-                        firebaseHelper.uploadInstalledApps(deviceId, apps);
-                    }).start();
-
-                    Intent linkedIntent = new Intent(ACTION_DEVICE_LINKED);
-                    linkedIntent.setPackage(getPackageName());
-                    sendBroadcast(linkedIntent);
-
-                    FirebaseCommandService.startService(getApplicationContext());
-                    TimeLimitWorker.schedule(getApplicationContext());
-                    ReportUploadWorker.schedule(getApplicationContext());
-
                     if (isFinishing() || isDestroyed()) return;
                     setLoading(false);
                     Toast.makeText(LinkDeviceActivity.this, R.string.msg_link_success, Toast.LENGTH_SHORT).show();
-                    openDashboardAndClearStack();
+                    onLinkedSuccess(deviceId);
                 }
 
                 @Override
@@ -109,6 +102,27 @@ public class LinkDeviceActivity extends AppCompatActivity {
                 }
             });
         });
+    }
+
+    private void onLinkedSuccess(String deviceId) {
+        prefsHelper.setDeviceId(deviceId);
+        prefsHelper.setOnboardingDone(true);
+        prefsHelper.setSetupComplete(true);
+        prefsHelper.setLastSyncTime(System.currentTimeMillis());
+
+        new Thread(() -> {
+            Map<String, String> apps = AppInfoHelper.getInstalledApps(getApplicationContext());
+            firebaseHelper.uploadInstalledApps(deviceId, apps);
+        }).start();
+
+        Intent linkedIntent = new Intent(ACTION_DEVICE_LINKED);
+        linkedIntent.setPackage(getPackageName());
+        sendBroadcast(linkedIntent);
+
+        FirebaseCommandService.startService(getApplicationContext());
+        TimeLimitWorker.schedule(getApplicationContext());
+        ReportUploadWorker.schedule(getApplicationContext());
+        openDashboardAndClearStack();
     }
 
     private void openDashboardAndClearStack() {
