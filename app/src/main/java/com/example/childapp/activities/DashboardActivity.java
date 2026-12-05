@@ -6,10 +6,13 @@ import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.InputType;
 import android.text.TextUtils;
 import android.text.format.DateUtils;
 import android.view.Menu;
 import android.view.MenuItem;
+import android.widget.EditText;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -36,8 +39,11 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 public class DashboardActivity extends AppCompatActivity {
+
+    private static final int MENU_RELINK_PARENT = 8001;
 
     private TextView tvDeviceName, tvProtectionBadge, tvProtectionStatus;
     private TextView tvScreenTime, tvBlockedCount, tvNextLockTime, tvLastSync;
@@ -163,6 +169,72 @@ public class DashboardActivity extends AppCompatActivity {
         }, 5000L);
     }
 
+    private void showSwitchParentDialog() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (20 * getResources().getDisplayMetrics().density);
+        layout.setPadding(pad, pad / 2, pad, 0);
+
+        String currentEmail = prefsHelper.getParentEmail();
+        TextView tvInfo = new TextView(this);
+        tvInfo.setText(TextUtils.isEmpty(currentEmail)
+                ? "আগের Gmail হারিয়ে গেলে নতুন AdminApp থেকে ৬-সংখ্যার Link Code নিয়ে নিচে দিন (অথবা ৪-সংখ্যার Parent PIN দিন):"
+                : "বর্তমান প্যারেন্ট: " + currentEmail + "\n\nনতুন Gmail-এ নিতে AdminApp-এর ৬-সংখ্যার Link Code দিন (অথবা ৪-সংখ্যার PIN দিন):");
+        tvInfo.setTextSize(13f);
+        layout.addView(tvInfo);
+
+        EditText etInput = new EditText(this);
+        etInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+        etInput.setHint("6-digit Link Code বা 4-digit PIN");
+        layout.addView(etInput);
+
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("Switch / Re-Link Parent")
+                .setView(layout)
+                .setPositiveButton("Connect / Unlink", (d, w) -> {
+                    String val = etInput.getText().toString().trim();
+                    if (val.length() == 6) {
+                        Toast.makeText(this, "নতুন প্যারেন্টের সাথে যুক্ত করা হচ্ছে...", Toast.LENGTH_SHORT).show();
+                        firebaseHelper.switchParentWithLinkCode(val, AppInfoHelper.getDeviceName(),
+                                new FirebaseHelper.LinkCallback() {
+                                    @Override
+                                    public void onSuccess(String newDeviceId) {
+                                        ChildSyncManager.getInstance(getApplicationContext()).stop();
+                                        prefsHelper.setDeviceId(newDeviceId);
+                                        ChildSyncManager.getInstance(getApplicationContext()).start();
+                                        new Thread(() -> {
+                                            Map<String, String> apps = AppInfoHelper.getInstalledApps(getApplicationContext());
+                                            firebaseHelper.uploadInstalledApps(newDeviceId, apps);
+                                        }).start();
+                                        if (!isFinishing() && !isDestroyed()) {
+                                            refreshDashboardData();
+                                            Toast.makeText(DashboardActivity.this,
+                                                    "✅ নতুন Admin অ্যাকাউন্টের সাথে যুক্ত হয়েছে!", Toast.LENGTH_LONG).show();
+                                        }
+                                    }
+
+                                    @Override
+                                    public void onFailure(String errorMessage) {
+                                        if (!isFinishing() && !isDestroyed()) {
+                                            Toast.makeText(DashboardActivity.this, errorMessage, Toast.LENGTH_LONG).show();
+                                        }
+                                    }
+                                });
+                    } else if (val.length() == 4 && val.equals(prefsHelper.getParentPin())) {
+                        ChildSyncManager.getInstance(getApplicationContext()).stop();
+                        firebaseHelper.unlinkHardwareBackup();
+                        prefsHelper.clearDeviceLink();
+                        Toast.makeText(this, "ডিভাইস আনলিংক হয়েছে। নতুন কোড দিয়ে লিংক করুন।", Toast.LENGTH_SHORT).show();
+                        startActivity(new Intent(this, LinkDeviceActivity.class));
+                        finish();
+                    } else {
+                        Toast.makeText(this, "সঠিক ৬-সংখ্যার নতুন Link Code অথবা ৪-সংখ্যার PIN দিন!", Toast.LENGTH_LONG).show();
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
@@ -219,6 +291,7 @@ public class DashboardActivity extends AppCompatActivity {
     @Override
     public boolean onCreateOptionsMenu(Menu menu) {
         getMenuInflater().inflate(R.menu.menu_dashboard, menu);
+        menu.add(0, MENU_RELINK_PARENT, 1, "Switch / Re-Link Parent");
         return true;
     }
 
@@ -228,10 +301,18 @@ public class DashboardActivity extends AppCompatActivity {
         if (id == R.id.action_settings) {
             startActivity(new Intent(this, PermissionsActivity.class));
             return true;
+        } else if (id == MENU_RELINK_PARENT) {
+            showSwitchParentDialog();
+            return true;
         } else if (id == R.id.action_about) {
+            String email = prefsHelper.getParentEmail();
+            String msg = getString(R.string.about_message, prefsHelper.getDeviceId());
+            if (!TextUtils.isEmpty(email)) {
+                msg += "\n\nParent Account: " + email;
+            }
             new MaterialAlertDialogBuilder(this)
                     .setTitle(R.string.menu_about)
-                    .setMessage(getString(R.string.about_message, prefsHelper.getDeviceId()))
+                    .setMessage(msg)
                     .setPositiveButton(android.R.string.ok, null)
                     .show();
             return true;
