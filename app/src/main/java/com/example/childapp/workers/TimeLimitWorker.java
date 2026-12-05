@@ -10,8 +10,9 @@ import androidx.work.WorkManager;
 import androidx.work.Worker;
 import androidx.work.WorkerParameters;
 
-import com.example.childapp.services.FirebaseCommandService;
+import com.example.childapp.receivers.HeartbeatAlarmReceiver;
 import com.example.childapp.utils.AppInfoHelper;
+import com.example.childapp.utils.ChildSyncManager;
 import com.example.childapp.utils.FirebaseHelper;
 import com.example.childapp.utils.PrefsHelper;
 
@@ -51,12 +52,20 @@ public class TimeLimitWorker extends Worker {
             return Result.success();
         }
 
-        if (FirebaseCommandService.canStartFromBackground(context)) {
-            FirebaseCommandService.startService(context);
-        }
+        HeartbeatAlarmReceiver.scheduleNext(context);
+        ChildSyncManager.getInstance(context).start();
 
         long todayMin = AppInfoHelper.getTodayTotalUsageMinutes(context);
         prefsHelper.setTodayScreenTimeMin(todayMin);
+
+        FirebaseHelper firebaseHelper = new FirebaseHelper(context);
+        firebaseHelper.forceGoOnline();
+        firebaseHelper.ensureSignedIn(ok -> {
+            if (ok) {
+                firebaseHelper.setupPresence(prefsHelper.getDeviceId());
+                firebaseHelper.updateLastSeen(prefsHelper.getDeviceId());
+            }
+        });
 
         int limitMin = prefsHelper.getDailyLimitMin();
         if (limitMin > 0) {
@@ -76,7 +85,6 @@ public class TimeLimitWorker extends Worker {
             prefsHelper.setDailyLimitReached(isNowReached);
 
             if (!wasReached && isNowReached) {
-                FirebaseHelper firebaseHelper = new FirebaseHelper(context);
                 CountDownLatch latch = new CountDownLatch(1);
                 firebaseHelper.ensureSignedIn(ok -> {
                     if (ok) {
