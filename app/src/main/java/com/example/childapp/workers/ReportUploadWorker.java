@@ -12,7 +12,9 @@ import androidx.work.WorkManager;
 import androidx.work.Worker;
 import androidx.work.WorkerParameters;
 
+import com.example.childapp.receivers.HeartbeatAlarmReceiver;
 import com.example.childapp.utils.AppInfoHelper;
+import com.example.childapp.utils.ChildSyncManager;
 import com.example.childapp.utils.FirebaseHelper;
 import com.example.childapp.utils.LocationTelemetryHelper;
 import com.example.childapp.utils.PrefsHelper;
@@ -56,6 +58,9 @@ public class ReportUploadWorker extends Worker {
             return Result.success();
         }
 
+        HeartbeatAlarmReceiver.scheduleNext(context);
+        ChildSyncManager.getInstance(context).start();
+
         String deviceId = prefsHelper.getDeviceId();
         String todayDate = AppInfoHelper.getTodayDateKey();
         Map<String, Long> usageMap = AppInfoHelper.getTodayAppUsageMinutes(context);
@@ -65,18 +70,23 @@ public class ReportUploadWorker extends Worker {
         String network = LocationTelemetryHelper.getNetworkType(context);
 
         FirebaseHelper firebaseHelper = new FirebaseHelper(context);
+        firebaseHelper.forceGoOnline();
         CountDownLatch latch = new CountDownLatch(1);
         final boolean[] uploadSuccess = {false};
 
         firebaseHelper.ensureSignedIn(authOk -> {
             if (authOk) {
+                firebaseHelper.setupPresence(deviceId);
                 firebaseHelper.uploadUsageReport(deviceId, todayDate, usageMap);
                 firebaseHelper.uploadTelemetry(deviceId, battery, charging, network);
-                firebaseHelper.updateLastSeen(deviceId);
-                prefsHelper.setLastSyncTime(System.currentTimeMillis());
-                uploadSuccess[0] = true;
+                firebaseHelper.updateLastSeen(deviceId, done -> {
+                    prefsHelper.setLastSyncTime(System.currentTimeMillis());
+                    uploadSuccess[0] = true;
+                    latch.countDown();
+                });
+            } else {
+                latch.countDown();
             }
-            latch.countDown();
         });
 
         try {
