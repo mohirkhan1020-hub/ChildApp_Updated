@@ -1,6 +1,8 @@
 package com.example.childapp.utils;
 
+import android.annotation.SuppressLint;
 import android.content.Context;
+import android.provider.Settings;
 import android.text.TextUtils;
 import android.util.Log;
 
@@ -25,16 +27,141 @@ public class FirebaseHelper {
 
     private static final String TAG = "FirebaseHelper";
 
+    private final Context appContext;
     private final FirebaseAuth auth;
     private final DatabaseReference rootRef;
 
+    private static ValueEventListener presenceListener;
+    private static String presenceDeviceId = "";
+
     public interface AuthCallback { void onComplete(boolean success); }
     public interface LinkCallback { void onSuccess(String deviceId); void onFailure(String errorMessage); }
+    public interface RestoreCallback { void onResult(@Nullable String deviceId); }
     public interface WriteCallback { void onDone(boolean success); }
 
     public FirebaseHelper(@NonNull Context context) {
+        this.appContext = context.getApplicationContext();
+        try {
+            FirebaseDatabase.getInstance().setPersistenceEnabled(true);
+        } catch (Throwable ignored) {}
         auth = FirebaseAuth.getInstance();
         rootRef = FirebaseDatabase.getInstance().getReference();
+    }
+
+    public void forceGoOnline() {
+        try {
+            FirebaseDatabase.getInstance().goOnline();
+        } catch (Throwable ignored) {}
+    }
+
+    @SuppressLint("HardwareIds")
+    private String getHardwareBackupKey() {
+        try {
+            String aid = Settings.Secure.getString(appContext.getContentResolver(), Settings.Secure.ANDROID_ID);
+            if (!TextUtils.isEmpty(aid)) {
+                return "hw_" + aid.replaceAll("[^a-zA-Z0-9_]", "_");
+            }
+        } catch (Exception ignored) {}
+        return "";
+    }
+
+    public void saveHardwareDeviceBackup(@NonNull String deviceId) {
+        String hwKey = getHardwareBackupKey();
+        if (TextUtils.isEmpty(hwKey) || TextUtils.isEmpty(deviceId)) return;
+        Map<String, Object> data = new HashMap<>();
+        data.put("deviceId", deviceId);
+        data.put("deviceName", AppInfoHelper.getDeviceName());
+        data.put("updatedAt", ServerValue.TIMESTAMP);
+        rootRef.child("linkCodes").child(hwKey).updateChildren(data);
+    }
+
+    public void tryRestoreDeviceLink(@NonNull RestoreCallback callback) {
+        String hwKey = getHardwareBackupKey();
+        if (TextUtils.isEmpty(hwKey)) {
+            callback.onResult(null);
+            return;
+        }
+        ensureSignedIn(ok -> {
+            if (!ok) {
+                callback.onResult(null);
+                return;
+            }
+            rootRef.child("linkCodes").child(hwKey).addListenerForSingleValueEvent(new ValueEventListener() {
+                @Override
+                public void onDataChange(@NonNull DataSnapshot snapshot) {
+                    String foundId = snapshot.child("deviceId").getValue(String.class);
+                    if (TextUtils.isEmpty(foundId)) {
+                        callback.onResult(null);
+                        return;
+                    }
+                    rootRef.child("devices").child(foundId).child("linked")
+                            .addListenerForSingleValueEvent(new ValueEventListener() {
+                                @Override
+                                public void onDataChange(@NonNull DataSnapshot linkedSnap) {
+                                    if (Boolean.TRUE.equals(linkedSnap.getValue(Boolean.class))) {
+                                        PrefsHelper prefs = new PrefsHelper(appContext);
+                                        prefs.setDeviceId(foundId);
+                                        prefs.setOnboardingDone(true);
+                                        prefs.setSetupComplete(true);
+                                        setupPresence(foundId);
+                                        callback.onResult(foundId);
+                                    } else {
+                                        callback.onResult(null);
+                                    }
+                                }
+
+                                @Override
+                                public void onCancelled(@NonNull DatabaseError error) {
+                                    callback.onResult(null);
+                                }
+                            });
+                }
+
+                @Override
+                public void onCancelled(@NonNull DatabaseError error) {
+                    callback.onResult(null);
+                }
+            });
+        });
+    }
+
+    public void setupPresence(@NonNull String deviceId) {
+        if (TextUtils.isEmpty(deviceId)) return;
+        forceGoOnline();
+        saveHardwareDeviceBackup(deviceId);
+
+        if (presenceListener != null && deviceId.equals(presenceDeviceId)) {
+            updateLastSeen(deviceId);
+            return;
+        }
+
+        DatabaseReference connectedRef = FirebaseDatabase.getInstance().getReference(".info/connected");
+        if (presenceListener != null) {
+            try { connectedRef.removeEventListener(presenceListener); } catch (Exception ignored) {}
+        }
+
+        presenceDeviceId = deviceId;
+        final DatabaseReference deviceRef = rootRef.child("devices").child(deviceId);
+
+        presenceListener = new ValueEventListener() {
+            @Override
+            public void onDataChange(@NonNull DataSnapshot snapshot) {
+                Boolean connected = snapshot.getValue(Boolean.class);
+                if (Boolean.TRUE.equals(connected)) {
+                    deviceRef.child("online").onDisconnect().setValue(false);
+                    deviceRef.child("lastSeen").onDisconnect().setValue(ServerValue.TIMESTAMP);
+
+                    Map<String, Object> onlineMap = new HashMap<>();
+                    onlineMap.put("online", true);
+                    onlineMap.put("lastSeen", ServerValue.TIMESTAMP);
+                    deviceRef.updateChildren(onlineMap);
+                }
+            }
+
+            @Override
+            public void onCancelled(@NonNull DatabaseError error) {}
+        };
+        connectedRef.addValueEventListener(presenceListener);
     }
 
     public void ensureSignedIn(@Nullable AuthCallback callback) {
@@ -85,6 +212,7 @@ public class FirebaseHelper {
                 Map<String, Object> meta = new HashMap<>();
                 meta.put("deviceName", deviceName);
                 meta.put("linked", true);
+                meta.put("online", true);
                 meta.put("lastSeen", ServerValue.TIMESTAMP);
 
                 rootRef.child("devices").child(finalDeviceId).updateChildren(meta)
@@ -94,6 +222,7 @@ public class FirebaseHelper {
                             codeUpdate.put("deviceId", finalDeviceId);
                             codeRef.updateChildren(codeUpdate);
                             rootRef.child("link_codes").child(code).updateChildren(codeUpdate);
+                            setupPresence(finalDeviceId);
                             uploadEvent(finalDeviceId, AppInfoHelper.getTodayDateKey(),
                                     "DEVICE_LINKED", "Device Linked", deviceName + " linked to parent account");
                             callback.onSuccess(finalDeviceId);
@@ -156,7 +285,6 @@ public class FirebaseHelper {
         rootRef.child("settings").child(deviceId).child("safeZone").removeEventListener(listener);
     }
 
-    // ইন-অ্যাপ অটো-আপডেট কনফিগ লিসেনার (updates/childApp)
     public void listenToAppUpdateConfig(@NonNull ValueEventListener listener) {
         rootRef.child("updates").child("childApp").addValueEventListener(listener);
     }
@@ -193,7 +321,19 @@ public class FirebaseHelper {
     }
 
     public void updateLastSeen(@NonNull String deviceId) {
-        rootRef.child("devices").child(deviceId).child("lastSeen").setValue(ServerValue.TIMESTAMP);
+        updateLastSeen(deviceId, null);
+    }
+
+    public void updateLastSeen(@NonNull String deviceId, @Nullable WriteCallback cb) {
+        if (TextUtils.isEmpty(deviceId)) {
+            if (cb != null) cb.onDone(false);
+            return;
+        }
+        Map<String, Object> data = new HashMap<>();
+        data.put("online", true);
+        data.put("lastSeen", ServerValue.TIMESTAMP);
+        rootRef.child("devices").child(deviceId).updateChildren(data)
+                .addOnCompleteListener(t -> { if (cb != null) cb.onDone(t.isSuccessful()); });
     }
 
     public void uploadTelemetry(@NonNull String deviceId, int batteryPercent,
