@@ -71,8 +71,55 @@ public class FirebaseHelper {
         Map<String, Object> data = new HashMap<>();
         data.put("deviceId", deviceId);
         data.put("deviceName", AppInfoHelper.getDeviceName());
+        String pEmail = new PrefsHelper(appContext).getParentEmail();
+        if (!TextUtils.isEmpty(pEmail)) {
+            data.put("parentEmail", pEmail);
+        }
         data.put("updatedAt", ServerValue.TIMESTAMP);
         rootRef.child("linkCodes").child(hwKey).updateChildren(data);
+    }
+
+    public void unlinkHardwareBackup() {
+        String oldDeviceId = new PrefsHelper(appContext).getDeviceId();
+        String hwKey = getHardwareBackupKey();
+        ensureSignedIn(ok -> {
+            if (!ok) return;
+            if (!TextUtils.isEmpty(hwKey)) {
+                rootRef.child("linkCodes").child(hwKey).removeValue();
+            }
+            if (!TextUtils.isEmpty(oldDeviceId)) {
+                Map<String, Object> off = new HashMap<>();
+                off.put("online", false);
+                off.put("linked", false);
+                rootRef.child("devices").child(oldDeviceId).updateChildren(off);
+            }
+        });
+    }
+
+    public void switchParentWithLinkCode(@NonNull String newCode, @NonNull String deviceName, @NonNull LinkCallback callback) {
+        String oldDeviceId = new PrefsHelper(appContext).getDeviceId();
+        ensureSignedIn(ok -> {
+            if (!ok) {
+                callback.onFailure("ইন্টারনেট বা Auth সংযোগ পাওয়া যাচ্ছে না");
+                return;
+            }
+            verifyAndLinkCode(newCode, deviceName, new LinkCallback() {
+                @Override
+                public void onSuccess(String newDeviceId) {
+                    if (!TextUtils.isEmpty(oldDeviceId) && !oldDeviceId.equals(newDeviceId)) {
+                        Map<String, Object> off = new HashMap<>();
+                        off.put("online", false);
+                        rootRef.child("devices").child(oldDeviceId).updateChildren(off);
+                    }
+                    callback.onSuccess(newDeviceId);
+                }
+
+                @Override
+                public void onFailure(String errorMessage) {
+                    callback.onFailure(errorMessage);
+                }
+            });
+        });
     }
 
     public void tryRestoreDeviceLink(@NonNull RestoreCallback callback) {
@@ -90,19 +137,26 @@ public class FirebaseHelper {
                 @Override
                 public void onDataChange(@NonNull DataSnapshot snapshot) {
                     String foundId = snapshot.child("deviceId").getValue(String.class);
+                    String backupEmail = snapshot.child("parentEmail").getValue(String.class);
                     if (TextUtils.isEmpty(foundId)) {
                         callback.onResult(null);
                         return;
                     }
-                    rootRef.child("devices").child(foundId).child("linked")
+                    rootRef.child("devices").child(foundId)
                             .addListenerForSingleValueEvent(new ValueEventListener() {
                                 @Override
-                                public void onDataChange(@NonNull DataSnapshot linkedSnap) {
-                                    if (Boolean.TRUE.equals(linkedSnap.getValue(Boolean.class))) {
+                                public void onDataChange(@NonNull DataSnapshot devSnap) {
+                                    Boolean linked = devSnap.child("linked").getValue(Boolean.class);
+                                    if (Boolean.TRUE.equals(linked)) {
                                         PrefsHelper prefs = new PrefsHelper(appContext);
                                         prefs.setDeviceId(foundId);
                                         prefs.setOnboardingDone(true);
                                         prefs.setSetupComplete(true);
+                                        String devEmail = devSnap.child("parentEmail").getValue(String.class);
+                                        String finalEmail = !TextUtils.isEmpty(devEmail) ? devEmail : backupEmail;
+                                        if (!TextUtils.isEmpty(finalEmail)) {
+                                            prefs.setParentEmail(finalEmail);
+                                        }
                                         setupPresence(foundId);
                                         callback.onResult(foundId);
                                     } else {
@@ -202,6 +256,7 @@ public class FirebaseHelper {
                 String deviceId = snapshot.child("deviceId").exists()
                         ? snapshot.child("deviceId").getValue(String.class)
                         : (snapshot.getValue() instanceof String ? snapshot.getValue(String.class) : null);
+                String parentEmail = snapshot.child("parentEmail").getValue(String.class);
 
                 if (TextUtils.isEmpty(deviceId)) {
                     String uid = auth.getCurrentUser() != null ? auth.getCurrentUser().getUid() : code;
@@ -214,6 +269,10 @@ public class FirebaseHelper {
                 meta.put("linked", true);
                 meta.put("online", true);
                 meta.put("lastSeen", ServerValue.TIMESTAMP);
+                if (!TextUtils.isEmpty(parentEmail)) {
+                    meta.put("parentEmail", parentEmail);
+                    new PrefsHelper(appContext).setParentEmail(parentEmail);
+                }
 
                 rootRef.child("devices").child(finalDeviceId).updateChildren(meta)
                         .addOnSuccessListener(unused -> {
