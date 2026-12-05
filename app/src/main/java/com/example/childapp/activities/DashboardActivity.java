@@ -3,7 +3,6 @@ package com.example.childapp.activities;
 import android.Manifest;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -23,6 +22,7 @@ import androidx.core.content.ContextCompat;
 import com.example.childapp.R;
 import com.example.childapp.services.FirebaseCommandService;
 import com.example.childapp.utils.AppInfoHelper;
+import com.example.childapp.utils.ChildSyncManager;
 import com.example.childapp.utils.FirebaseHelper;
 import com.example.childapp.utils.LocationTelemetryHelper;
 import com.example.childapp.utils.PermissionHelper;
@@ -58,7 +58,7 @@ public class DashboardActivity extends AppCompatActivity {
 
     private final ActivityResultLauncher<String[]> runtimePermLauncher =
             registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(), result ->
-                    FirebaseCommandService.startService(this));
+                    ChildSyncManager.getInstance(this).start());
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -98,6 +98,7 @@ public class DashboardActivity extends AppCompatActivity {
 
         firebaseHelper.ensureSignedIn(ok -> {
             if (ok && !isFinishing() && !isDestroyed()) {
+                firebaseHelper.setupPresence(prefsHelper.getDeviceId());
                 firebaseHelper.updateLastSeen(prefsHelper.getDeviceId());
             }
         });
@@ -119,11 +120,6 @@ public class DashboardActivity extends AppCompatActivity {
             if (ContextCompat.checkSelfPermission(this, p) != PackageManager.PERMISSION_GRANTED) {
                 needed.add(p);
             }
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-                && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
-                != PackageManager.PERMISSION_GRANTED) {
-            needed.add(Manifest.permission.POST_NOTIFICATIONS);
         }
         if (!needed.isEmpty()) {
             runtimePermLauncher.launch(needed.toArray(new String[0]));
