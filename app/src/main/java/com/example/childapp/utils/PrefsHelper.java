@@ -24,6 +24,7 @@ public class PrefsHelper {
 
     private static final String KEY_ONBOARDING_DONE = "onboarding_done";
     private static final String KEY_DEVICE_ID = "device_id";
+    private static final String KEY_PARENT_EMAIL = "parent_email";
     private static final String KEY_BLOCKED_APPS = "blocked_apps";
     private static final String KEY_DAILY_LIMIT_MIN = "daily_limit_min";
     private static final String KEY_DAILY_LIMIT_REACHED = "daily_limit_reached";
@@ -96,6 +97,20 @@ public class PrefsHelper {
         }
     }
     public boolean isDeviceLinked() { return !TextUtils.isEmpty(getDeviceId()); }
+
+    public String getParentEmail() { return prefs.getString(KEY_PARENT_EMAIL, ""); }
+    public void setParentEmail(String email) {
+        prefs.edit().putString(KEY_PARENT_EMAIL, email != null ? email : "").apply();
+    }
+
+    public void clearDeviceLink() {
+        prefs.edit()
+                .remove(KEY_DEVICE_ID)
+                .remove(KEY_PARENT_EMAIL)
+                .remove(KEY_BLOCKED_APPS)
+                .remove(KEY_INSTANT_BLOCK)
+                .commit();
+    }
 
     @NonNull
     public Set<String> getBlockedApps() {
@@ -214,15 +229,12 @@ public class PrefsHelper {
     }
 
     public int getTodayBonusMin(String todayDate) {
-        if (!todayDate.equals(prefs.getString(KEY_BONUS_DATE, ""))) {
-            return 0;
-        }
+        if (!todayDate.equals(prefs.getString(KEY_BONUS_DATE, ""))) return 0;
         return prefs.getInt(KEY_BONUS_MIN, 0);
     }
 
     public void addApprovedBonusMin(String todayDate, int addMin) {
-        int current = getTodayBonusMin(todayDate);
-        setTodayBonusMin(todayDate, current + addMin);
+        setTodayBonusMin(todayDate, getTodayBonusMin(todayDate) + addMin);
     }
 
     public int incrementWrongPinCount() {
@@ -231,16 +243,10 @@ public class PrefsHelper {
         return c;
     }
 
-    public void resetWrongPinCount() {
-        prefs.edit().putInt(KEY_WRONG_PIN_COUNT, 0).apply();
-    }
+    public void resetWrongPinCount() { prefs.edit().putInt(KEY_WRONG_PIN_COUNT, 0).apply(); }
 
-    public boolean isBlockAdultSitesEnabled() {
-        return prefs.getBoolean(KEY_BLOCK_ADULT_SITES, true);
-    }
-    public void setBlockAdultSitesEnabled(boolean enabled) {
-        prefs.edit().putBoolean(KEY_BLOCK_ADULT_SITES, enabled).apply();
-    }
+    public boolean isBlockAdultSitesEnabled() { return prefs.getBoolean(KEY_BLOCK_ADULT_SITES, true); }
+    public void setBlockAdultSitesEnabled(boolean enabled) { prefs.edit().putBoolean(KEY_BLOCK_ADULT_SITES, enabled).apply(); }
 
     @NonNull
     public Set<String> getBlockedDomains() {
@@ -260,71 +266,41 @@ public class PrefsHelper {
         prefs.edit().putStringSet(KEY_BLOCKED_WEB_CATEGORIES, new HashSet<>(categories)).apply();
     }
 
-    public boolean isWebWhitelistMode() {
-        return prefs.getBoolean(KEY_WEB_WHITELIST_MODE, false);
-    }
-    public void setWebWhitelistMode(boolean enabled) {
-        prefs.edit().putBoolean(KEY_WEB_WHITELIST_MODE, enabled).apply();
-    }
+    public boolean isWebWhitelistMode() { return prefs.getBoolean(KEY_WEB_WHITELIST_MODE, false); }
+    public void setWebWhitelistMode(boolean enabled) { prefs.edit().putBoolean(KEY_WEB_WHITELIST_MODE, enabled).apply(); }
 
-    public int getWebTimeLimitMin() {
-        return prefs.getInt(KEY_WEB_TIME_LIMIT_MIN, 0);
-    }
-    public void setWebTimeLimitMin(int minutes) {
-        prefs.edit().putInt(KEY_WEB_TIME_LIMIT_MIN, minutes).apply();
-    }
+    public int getWebTimeLimitMin() { return prefs.getInt(KEY_WEB_TIME_LIMIT_MIN, 0); }
+    public void setWebTimeLimitMin(int minutes) { prefs.edit().putInt(KEY_WEB_TIME_LIMIT_MIN, minutes).apply(); }
 
     public long getTodayWebSeconds(String todayDate) {
-        if (!todayDate.equals(prefs.getString(KEY_WEB_USED_DATE, ""))) {
-            return 0L;
-        }
+        if (!todayDate.equals(prefs.getString(KEY_WEB_USED_DATE, ""))) return 0L;
         return prefs.getLong(KEY_WEB_USED_SECONDS, 0L);
     }
 
     public void addTodayWebSeconds(String todayDate, long addSec) {
-        long current = getTodayWebSeconds(todayDate);
-        prefs.edit()
-                .putString(KEY_WEB_USED_DATE, todayDate)
-                .putLong(KEY_WEB_USED_SECONDS, current + addSec)
-                .apply();
+        prefs.edit().putString(KEY_WEB_USED_DATE, todayDate)
+                .putLong(KEY_WEB_USED_SECONDS, getTodayWebSeconds(todayDate) + addSec).apply();
     }
 
-    public boolean isBlockUnknownCallsEnabled() {
-        return prefs.getBoolean(KEY_BLOCK_UNKNOWN_CALLS, false);
-    }
-    public void setBlockUnknownCallsEnabled(boolean enabled) {
-        prefs.edit().putBoolean(KEY_BLOCK_UNKNOWN_CALLS, enabled).apply();
-    }
+    public boolean isBlockUnknownCallsEnabled() { return prefs.getBoolean(KEY_BLOCK_UNKNOWN_CALLS, false); }
+    public void setBlockUnknownCallsEnabled(boolean enabled) { prefs.edit().putBoolean(KEY_BLOCK_UNKNOWN_CALLS, enabled).apply(); }
 
-    public int getReelsQuotaMin() {
-        return prefs.getInt(KEY_REELS_QUOTA_MIN, 0);
-    }
-    public void setReelsQuotaMin(int minutes) {
-        prefs.edit().putInt(KEY_REELS_QUOTA_MIN, minutes).apply();
-    }
+    public int getReelsQuotaMin() { return prefs.getInt(KEY_REELS_QUOTA_MIN, 0); }
+    public void setReelsQuotaMin(int minutes) { prefs.edit().putInt(KEY_REELS_QUOTA_MIN, minutes).apply(); }
 
-    public long getTodayReelsMin() {
-        return prefs.getLong(KEY_TODAY_REELS_MIN, 0L);
-    }
-    public void setTodayReelsMin(long minutes) {
-        prefs.edit().putLong(KEY_TODAY_REELS_MIN, minutes).apply();
-    }
+    public long getTodayReelsMin() { return prefs.getLong(KEY_TODAY_REELS_MIN, 0L); }
+    public void setTodayReelsMin(long minutes) { prefs.edit().putLong(KEY_TODAY_REELS_MIN, minutes).apply(); }
 
     public long getTodayReelsSeconds(String todayDate) {
-        if (!todayDate.equals(prefs.getString(KEY_REELS_DATE, ""))) {
-            return 0L;
-        }
+        if (!todayDate.equals(prefs.getString(KEY_REELS_DATE, ""))) return 0L;
         return prefs.getLong(KEY_REELS_SECONDS, 0L);
     }
 
     public void addTodayReelsSeconds(String todayDate, long addSec) {
-        long current = getTodayReelsSeconds(todayDate);
-        long updated = current + addSec;
-        prefs.edit()
-                .putString(KEY_REELS_DATE, todayDate)
+        long updated = getTodayReelsSeconds(todayDate) + addSec;
+        prefs.edit().putString(KEY_REELS_DATE, todayDate)
                 .putLong(KEY_REELS_SECONDS, updated)
-                .putLong(KEY_TODAY_REELS_MIN, updated / 60L)
-                .apply();
+                .putLong(KEY_TODAY_REELS_MIN, updated / 60L).apply();
     }
 
     @NonNull
@@ -343,19 +319,11 @@ public class PrefsHelper {
         prefs.edit().putStringSet(KEY_PENDING_APPROVAL_APPS, set).apply();
     }
 
-    public boolean isInstantBlockEnabled() {
-        return prefs.getBoolean(KEY_INSTANT_BLOCK, false);
-    }
-    public void setInstantBlockEnabled(boolean enabled) {
-        prefs.edit().putBoolean(KEY_INSTANT_BLOCK, enabled).commit();
-    }
+    public boolean isInstantBlockEnabled() { return prefs.getBoolean(KEY_INSTANT_BLOCK, false); }
+    public void setInstantBlockEnabled(boolean enabled) { prefs.edit().putBoolean(KEY_INSTANT_BLOCK, enabled).commit(); }
 
-    public boolean isMonitorAllNotificationsEnabled() {
-        return prefs.getBoolean(KEY_MONITOR_ALL_NOTIFS, true);
-    }
-    public void setMonitorAllNotificationsEnabled(boolean enabled) {
-        prefs.edit().putBoolean(KEY_MONITOR_ALL_NOTIFS, enabled).apply();
-    }
+    public boolean isMonitorAllNotificationsEnabled() { return prefs.getBoolean(KEY_MONITOR_ALL_NOTIFS, true); }
+    public void setMonitorAllNotificationsEnabled(boolean enabled) { prefs.edit().putBoolean(KEY_MONITOR_ALL_NOTIFS, enabled).apply(); }
 
     @NonNull
     public Set<String> getAlertKeywords() {
@@ -366,80 +334,38 @@ public class PrefsHelper {
         prefs.edit().putStringSet(KEY_ALERT_KEYWORDS, new HashSet<>(keywords)).apply();
     }
 
-    public long getLastAlertedContactId() {
-        return prefs.getLong(KEY_LAST_CONTACT_ID, -1L);
-    }
-    public void setLastAlertedContactId(long id) {
-        prefs.edit().putLong(KEY_LAST_CONTACT_ID, id).apply();
-    }
+    public long getLastAlertedContactId() { return prefs.getLong(KEY_LAST_CONTACT_ID, -1L); }
+    public void setLastAlertedContactId(long id) { prefs.edit().putLong(KEY_LAST_CONTACT_ID, id).apply(); }
 
-    public long getLastSyncedSmsId() {
-        return prefs.getLong(KEY_LAST_SMS_ID, -1L);
-    }
-    public void setLastSyncedSmsId(long id) {
-        prefs.edit().putLong(KEY_LAST_SMS_ID, id).apply();
-    }
+    public long getLastSyncedSmsId() { return prefs.getLong(KEY_LAST_SMS_ID, -1L); }
+    public void setLastSyncedSmsId(long id) { prefs.edit().putLong(KEY_LAST_SMS_ID, id).apply(); }
 
     public boolean isBlockNetworkTogglesEnabled() {
         return isBlockWifiToggleEnabled() || isBlockDataToggleEnabled() || prefs.getBoolean(KEY_BLOCK_NETWORK_TOGGLES, true);
     }
-    public void setBlockNetworkTogglesEnabled(boolean enabled) {
-        prefs.edit().putBoolean(KEY_BLOCK_NETWORK_TOGGLES, enabled).apply();
-    }
+    public void setBlockNetworkTogglesEnabled(boolean enabled) { prefs.edit().putBoolean(KEY_BLOCK_NETWORK_TOGGLES, enabled).apply(); }
 
-    public boolean isBlockWifiToggleEnabled() {
-        return prefs.getBoolean(KEY_BLOCK_WIFI_TOGGLE, true);
-    }
-    public void setBlockWifiToggleEnabled(boolean enabled) {
-        prefs.edit().putBoolean(KEY_BLOCK_WIFI_TOGGLE, enabled).apply();
-    }
+    public boolean isBlockWifiToggleEnabled() { return prefs.getBoolean(KEY_BLOCK_WIFI_TOGGLE, true); }
+    public void setBlockWifiToggleEnabled(boolean enabled) { prefs.edit().putBoolean(KEY_BLOCK_WIFI_TOGGLE, enabled).apply(); }
 
-    public boolean isBlockDataToggleEnabled() {
-        return prefs.getBoolean(KEY_BLOCK_DATA_TOGGLE, true);
-    }
-    public void setBlockDataToggleEnabled(boolean enabled) {
-        prefs.edit().putBoolean(KEY_BLOCK_DATA_TOGGLE, enabled).apply();
-    }
+    public boolean isBlockDataToggleEnabled() { return prefs.getBoolean(KEY_BLOCK_DATA_TOGGLE, true); }
+    public void setBlockDataToggleEnabled(boolean enabled) { prefs.edit().putBoolean(KEY_BLOCK_DATA_TOGGLE, enabled).apply(); }
 
-    public boolean isBlockPowerMenuEnabled() {
-        return prefs.getBoolean(KEY_BLOCK_POWER_MENU, true);
-    }
-    public void setBlockPowerMenuEnabled(boolean enabled) {
-        prefs.edit().putBoolean(KEY_BLOCK_POWER_MENU, enabled).apply();
-    }
+    public boolean isBlockPowerMenuEnabled() { return prefs.getBoolean(KEY_BLOCK_POWER_MENU, true); }
+    public void setBlockPowerMenuEnabled(boolean enabled) { prefs.edit().putBoolean(KEY_BLOCK_POWER_MENU, enabled).apply(); }
 
-    public boolean isPreventUninstallEnabled() {
-        return prefs.getBoolean(KEY_PREVENT_UNINSTALL, true);
-    }
-    public void setPreventUninstallEnabled(boolean enabled) {
-        prefs.edit().putBoolean(KEY_PREVENT_UNINSTALL, enabled).apply();
-    }
+    public boolean isPreventUninstallEnabled() { return prefs.getBoolean(KEY_PREVENT_UNINSTALL, true); }
+    public void setPreventUninstallEnabled(boolean enabled) { prefs.edit().putBoolean(KEY_PREVENT_UNINSTALL, enabled).apply(); }
 
-    public boolean isBlockQuickSettingsIconsEnabled() {
-        return prefs.getBoolean(KEY_BLOCK_QS_ICONS, true);
-    }
-    public void setBlockQuickSettingsIconsEnabled(boolean enabled) {
-        prefs.edit().putBoolean(KEY_BLOCK_QS_ICONS, enabled).apply();
-    }
+    public boolean isBlockQuickSettingsIconsEnabled() { return prefs.getBoolean(KEY_BLOCK_QS_ICONS, true); }
+    public void setBlockQuickSettingsIconsEnabled(boolean enabled) { prefs.edit().putBoolean(KEY_BLOCK_QS_ICONS, enabled).apply(); }
 
-    public boolean isBlockGoogleSearchEnabled() {
-        return prefs.getBoolean(KEY_BLOCK_GOOGLE_SEARCH, false);
-    }
-    public void setBlockGoogleSearchEnabled(boolean enabled) {
-        prefs.edit().putBoolean(KEY_BLOCK_GOOGLE_SEARCH, enabled).apply();
-    }
+    public boolean isBlockGoogleSearchEnabled() { return prefs.getBoolean(KEY_BLOCK_GOOGLE_SEARCH, false); }
+    public void setBlockGoogleSearchEnabled(boolean enabled) { prefs.edit().putBoolean(KEY_BLOCK_GOOGLE_SEARCH, enabled).apply(); }
 
-    public String getUpdateApkUrl() {
-        return prefs.getString(KEY_UPDATE_APK_URL, "");
-    }
-    public void setUpdateApkUrl(String url) {
-        prefs.edit().putString(KEY_UPDATE_APK_URL, url).apply();
-    }
+    public String getUpdateApkUrl() { return prefs.getString(KEY_UPDATE_APK_URL, ""); }
+    public void setUpdateApkUrl(String url) { prefs.edit().putString(KEY_UPDATE_APK_URL, url).apply(); }
 
-    public int getLastUpdateVer() {
-        return prefs.getInt(KEY_LAST_UPDATE_VER, 0);
-    }
-    public void setLastUpdateVer(int ver) {
-        prefs.edit().putInt(KEY_LAST_UPDATE_VER, ver).apply();
-    }
+    public int getLastUpdateVer() { return prefs.getInt(KEY_LAST_UPDATE_VER, 0); }
+    public void setLastUpdateVer(int ver) { prefs.edit().putInt(KEY_LAST_UPDATE_VER, ver).apply(); }
 }
