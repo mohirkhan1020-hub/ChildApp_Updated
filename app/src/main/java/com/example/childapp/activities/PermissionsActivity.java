@@ -41,6 +41,7 @@ public class PermissionsActivity extends AppCompatActivity {
     private boolean askedAllFilesAccess = false;
     private boolean askedOverlayAccess = false;
     private boolean askedBatteryOptimization = false;
+    private boolean pendingSpecialFlow = false;
 
     private final ActivityResultLauncher<String[]> runtimePermissionsLauncher =
             registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(), result ->
@@ -184,6 +185,7 @@ public class PermissionsActivity extends AppCompatActivity {
                 && !Environment.isExternalStorageManager()
                 && !askedAllFilesAccess) {
             askedAllFilesAccess = true;
+            pendingSpecialFlow = true;
             try {
                 Toast.makeText(this, "Enable All Files Access to monitor Media & Images", Toast.LENGTH_LONG).show();
                 Intent intent = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
@@ -197,6 +199,7 @@ public class PermissionsActivity extends AppCompatActivity {
                 && !Settings.canDrawOverlays(this)
                 && !askedOverlayAccess) {
             askedOverlayAccess = true;
+            pendingSpecialFlow = true;
             try {
                 Toast.makeText(this, "Allow Display Over Other Apps for protection & remote safety", Toast.LENGTH_LONG).show();
                 Intent intent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION);
@@ -210,6 +213,7 @@ public class PermissionsActivity extends AppCompatActivity {
             PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
             if (pm != null && !pm.isIgnoringBatteryOptimizations(getPackageName())) {
                 askedBatteryOptimization = true;
+                pendingSpecialFlow = true;
                 try {
                     Toast.makeText(this, "Allow unrestricted battery usage so protection never stops", Toast.LENGTH_LONG).show();
                     Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
@@ -220,6 +224,7 @@ public class PermissionsActivity extends AppCompatActivity {
             }
         }
 
+        pendingSpecialFlow = false;
         proceedToNextScreen();
     }
 
@@ -234,6 +239,10 @@ public class PermissionsActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         updatePermissionUI();
+        if (pendingSpecialFlow) {
+            pendingSpecialFlow = false;
+            checkSpecialPermissionsAndProceed();
+        }
     }
 
     private void updatePermissionUI() {
