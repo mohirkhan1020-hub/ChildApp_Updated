@@ -44,12 +44,13 @@ public class AppUpdateHelper {
 
         PrefsHelper prefs = new PrefsHelper(context);
         if (remoteVersionCode <= prefs.getLastUpdateVer()) {
-            // ইতিমধ্যে ডাউনলোড চেষ্টা করা হয়েছে, তবে আবার চাইলে ফোর্স করা যাবে
-            File existing = new File(context.getExternalCacheDir(), "childapp_update.apk");
-            if (existing.exists() && existing.length() > 100_000L) {
-                launchInstaller(context, existing);
-                return;
-            }
+            return;
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                && !context.getPackageManager().canRequestPackageInstalls()) {
+            Log.w(TAG, "Install unknown apps permission not granted");
+            return;
         }
 
         downloading = true;
