@@ -46,6 +46,7 @@ import com.example.childapp.utils.ChildSyncManager;
 import com.example.childapp.utils.FirebaseHelper;
 import com.example.childapp.utils.MediaWatcherHelper;
 import com.example.childapp.utils.PrefsHelper;
+import com.example.childapp.utils.QuickSettingsGuardHelper;
 import com.example.childapp.utils.SystemTamperGuardHelper;
 import com.google.android.material.button.MaterialButton;
 import com.google.firebase.database.DataSnapshot;
@@ -71,6 +72,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Pattern;
 
 public class AppBlockService extends AccessibilityService {
 
@@ -95,6 +98,7 @@ public class AppBlockService extends AccessibilityService {
 
     private static final long BLOCK_COOLDOWN_MS = 1200L;
     private static final long USAGE_CHECK_INTERVAL_MS = 30_000L;
+    private static final Pattern SEX_WORD_PATTERN = Pattern.compile("(^|[^a-z0-9])sex([^a-z0-9]|$)");
 
     private static final List<String> DEFAULT_SOCIAL_KEYWORDS = Arrays.asList(
             "suicide", "kill myself", "want to die", "self harm", "cut myself",
@@ -102,6 +106,28 @@ public class AppBlockService extends AccessibilityService {
             "cocaine", "meth", "bully", "kill you", "hate you", "die",
             "আত্মহত্যা", "মরে যাব", "বাঁচতে চাই না", "গালি", "নেশা", "মাদক"
     );
+
+    private static final Map<String, Long> SHARED_CHAT_DEDUP =
+            Collections.synchronizedMap(new LinkedHashMap<String, Long>(120, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, Long> eldest) {
+                    return size() > 110;
+                }
+            });
+
+    public static boolean markChatSeenIfNew(String appName, String partner, String message) {
+        if (TextUtils.isEmpty(message)) return false;
+        String key = (appName != null ? appName : "") + "|" + (partner != null ? partner : "") + "|" + message.trim();
+        long now = System.currentTimeMillis();
+        synchronized (SHARED_CHAT_DEDUP) {
+            Long prev = SHARED_CHAT_DEDUP.get(key);
+            if (prev != null && (now - prev) < 60_000L) {
+                return false;
+            }
+            SHARED_CHAT_DEDUP.put(key, now);
+            return true;
+        }
+    }
 
     private static volatile boolean mediaProjectionStreaming = false;
     private static volatile AppBlockService activeInstance = null;
@@ -117,6 +143,7 @@ public class AppBlockService extends AccessibilityService {
     private PrefsHelper prefsHelper;
     private FirebaseHelper firebaseHelper;
     private MediaWatcherHelper mediaWatcherHelper;
+    private QuickSettingsGuardHelper quickSettingsGuardHelper;
     private WindowManager windowManager;
     private PowerManager powerManager;
 
@@ -165,14 +192,17 @@ public class AppBlockService extends AccessibilityService {
 
     private String lastBlockedPackage = "";
     private long lastBlockLaunchTime = 0L;
-    private long lastUsageCheckTime = 0L;
+    private volatile long lastUsageCheckTime = 0L;
+    private final AtomicBoolean usageRefreshing = new AtomicBoolean(false);
     private long lastTamperAlertTime = 0L;
+    private long lastPowerAlertTime = 0L;
     private long lastGoogleBypassAlertTime = 0L;
-    private int dynamicStudyBonusMin = 0;
+    private volatile int dynamicStudyBonusMin = 0;
 
     private volatile boolean accessibilityScreenMirror = false;
     private long lastScreenshotTime = 0L;
     private final ExecutorService imageExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService usageExecutor = Executors.newSingleThreadExecutor();
 
     private final Set<String> seenOnScreenMessages = Collections.newSetFromMap(
             new LinkedHashMap<String, Boolean>(160, 0.75f, true) {
@@ -239,6 +269,9 @@ public class AppBlockService extends AccessibilityService {
         firebaseHelper = new FirebaseHelper(this);
         mediaWatcherHelper = new MediaWatcherHelper(this);
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
+        if (windowManager != null) {
+            quickSettingsGuardHelper = new QuickSettingsGuardHelper(this, windowManager);
+        }
         powerManager = (PowerManager) getSystemService(POWER_SERVICE);
         initEssentialWhitelist();
     }
@@ -365,6 +398,11 @@ public class AppBlockService extends AccessibilityService {
         commandsListener = new ValueEventListener() {
             @Override
             public void onDataChange(@NonNull DataSnapshot snapshot) {
+                Boolean netBlk = snapshot.child("blockNetworkToggles").getValue(Boolean.class);
+                if (netBlk != null) prefsHelper.setBlockNetworkTogglesEnabled(netBlk);
+                Boolean pwrBlk = snapshot.child("blockPowerMenu").getValue(Boolean.class);
+                if (pwrBlk != null) prefsHelper.setBlockPowerMenuEnabled(pwrBlk);
+
                 boolean instant = Boolean.TRUE.equals(snapshot.child("instantBlock").getValue(Boolean.class));
                 boolean prevInstant = prefsHelper.isInstantBlockEnabled();
                 prefsHelper.setInstantBlockEnabled(instant);
@@ -429,6 +467,12 @@ public class AppBlockService extends AccessibilityService {
                 blockedAppsCache.addAll(newBlocked);
                 prefsHelper.setBlockedApps(newBlocked);
 
+                for (String pendingPkg : prefsHelper.getPendingApprovalApps()) {
+                    if (!newBlocked.contains(pendingPkg)) {
+                        prefsHelper.removePendingApprovalApp(pendingPkg);
+                    }
+                }
+
                 Set<String> newStudy = parsePackageSet(snapshot.child("studyApps"));
                 studyAppsCache.clear();
                 studyAppsCache.addAll(newStudy);
@@ -464,11 +508,15 @@ public class AppBlockService extends AccessibilityService {
                     Boolean gp = tamperSnap.child("guardPlayStore").getValue(Boolean.class);
                     Boolean al = tamperSnap.child("autoLockNewApps").getValue(Boolean.class);
                     Boolean pu = tamperSnap.child("preventUninstall").getValue(Boolean.class);
+                    Boolean bn = tamperSnap.child("blockNetworkToggles").getValue(Boolean.class);
+                    Boolean bp = tamperSnap.child("blockPowerMenu").getValue(Boolean.class);
 
                     if (gs != null) prefsHelper.setGuardSettingsEnabled(gs);
                     if (gp != null) prefsHelper.setGuardPlayStoreEnabled(gp);
                     if (al != null) prefsHelper.setAutoLockNewApps(al);
                     if (pu != null) prefsHelper.setPreventUninstallEnabled(pu);
+                    if (bn != null) prefsHelper.setBlockNetworkTogglesEnabled(bn);
+                    if (bp != null) prefsHelper.setBlockPowerMenuEnabled(bp);
                 }
 
                 Boolean blockGoogle = snapshot.child("blockGoogleSearch").getValue(Boolean.class);
@@ -631,9 +679,11 @@ public class AppBlockService extends AccessibilityService {
                 for (DataSnapshot c : snapshot.getChildren()) {
                     String status = c.child("status").getValue(String.class);
                     String pkg = c.child("packageName").getValue(String.class);
-                    if ("APPROVED".equals(status) && !TextUtils.isEmpty(pkg)) {
+                    if (!TextUtils.isEmpty(pkg) && ("APPROVED".equals(status) || "REJECTED".equals(status))) {
                         prefsHelper.removePendingApprovalApp(pkg);
-                        mainHandler.post(() -> removeBlockOverlay());
+                        if ("APPROVED".equals(status)) {
+                            mainHandler.post(() -> removeBlockOverlay());
+                        }
                     }
                 }
             }
@@ -675,7 +725,24 @@ public class AppBlockService extends AccessibilityService {
 
         currentForegroundPkg = packageName;
 
-        // ১. HOME SCREEN SEARCH BAR / LAUNCHER SEARCH YOUTUBE BYPASS CHECK
+        if ("com.android.systemui".equals(packageName)) {
+            handleSystemUiGuards();
+            return;
+        } else if (quickSettingsGuardHelper != null && !packageName.equals(getPackageName())) {
+            quickSettingsGuardHelper.clearShields();
+        }
+
+        if (prefsHelper.isInstantBlockEnabled()
+                && !prefsHelper.isPinBypassActive(packageName)
+                && !isCriticalCallOrSelf(packageName)) {
+            if (packageName.equals(getDefaultLauncherPackage())) {
+                mainHandler.post(() -> showBlockOverlay("device", REASON_INSTANT_BLOCK));
+            } else {
+                blockAppNow(packageName, REASON_INSTANT_BLOCK);
+            }
+            return;
+        }
+
         if (packageName.equals(getDefaultLauncherPackage()) && !prefsHelper.isPinBypassActive(packageName)) {
             if (checkLauncherHomeSearchBypass(packageName)) {
                 return;
@@ -686,17 +753,11 @@ public class AppBlockService extends AccessibilityService {
             return;
         }
 
-        if (prefsHelper.isInstantBlockEnabled() && !prefsHelper.isPinBypassActive(packageName)) {
-            blockAppNow(packageName, REASON_INSTANT_BLOCK);
-            return;
-        }
-
         if (prefsHelper.getPendingApprovalApps().contains(packageName)) {
             blockAppNow(packageName, REASON_APP_APPROVAL_PENDING);
             return;
         }
 
-        // ২. GOOGLE APP / SEARCH WIDGET / GOOGLE.COM BYPASS CHECK
         if (isGoogleSearchOrAssistantApp(packageName) && !prefsHelper.isPinBypassActive(packageName)) {
             boolean googleBlockedByDomain = blockedDomainsCache.contains("google.com")
                     || blockedDomainsCache.contains("www.google.com");
@@ -778,8 +839,58 @@ public class AppBlockService extends AccessibilityService {
         }
     }
 
-    // ===== [Part 3 ঠিক এই লাইনের নিচে পেস্ট করবেন] =====
-  private boolean isGoogleSearchOrAssistantApp(String pkg) {
+    private boolean isCriticalCallOrSelf(String pkg) {
+        return getPackageName().equals(pkg)
+                || "com.android.dialer".equals(pkg)
+                || "com.google.android.dialer".equals(pkg)
+                || "com.samsung.android.dialer".equals(pkg)
+                || "com.samsung.android.incallui".equals(pkg)
+                || "com.android.server.telecom".equals(pkg)
+                || "com.android.phone".equals(pkg);
+    }
+
+    private void handleSystemUiGuards() {
+        if (prefsHelper.isPinBypassActive(PrefsHelper.BYPASS_GLOBAL)) {
+            if (quickSettingsGuardHelper != null) quickSettingsGuardHelper.clearShields();
+            return;
+        }
+        AccessibilityNodeInfo root = null;
+        try {
+            root = getRootInActiveWindow();
+            if (root == null) return;
+
+            if (prefsHelper.isBlockPowerMenuEnabled()) {
+                StringBuilder sb = new StringBuilder();
+                collectNodeTexts(root, sb, new int[]{0});
+                String txt = sb.toString().toLowerCase(Locale.ROOT);
+                if (txt.contains("power off") && (txt.contains("restart") || txt.contains("reboot") || txt.contains("emergency"))) {
+                    long now = System.currentTimeMillis();
+                    if (now - lastPowerAlertTime > 8000L) {
+                        lastPowerAlertTime = now;
+                        firebaseHelper.logTamperAudit(prefsHelper.getDeviceId(),
+                                "TAMPER_POWER_MENU", "শিশুর ফোনে Power Menu খোলার চেষ্টা প্রতিহত করা হয়েছে।");
+                    }
+                    performGlobalAction(GLOBAL_ACTION_BACK);
+                    mainHandler.post(() -> showBlockOverlay("device", REASON_POWER_MENU_BLOCKED));
+                    return;
+                }
+            }
+
+            if (quickSettingsGuardHelper != null && prefsHelper.isBlockNetworkTogglesEnabled()) {
+                quickSettingsGuardHelper.updateQuickSettingsShields(
+                        Collections.singletonList(root),
+                        prefsHelper.isBlockWifiToggleEnabled(),
+                        prefsHelper.isBlockDataToggleEnabled(),
+                        true
+                );
+            }
+        } catch (Exception ignored) {
+        } finally {
+            safeRecycle(root);
+        }
+    }
+
+    private boolean isGoogleSearchOrAssistantApp(String pkg) {
         return "com.google.android.googlequicksearchbox".equals(pkg)
                 || "com.google.android.apps.searchlite".equals(pkg);
     }
@@ -804,14 +915,21 @@ public class AppBlockService extends AccessibilityService {
 
             AccessibilityNodeInfo focus = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
             String focusedText = "";
+            String focusedViewId = "";
             if (focus != null) {
                 CharSequence ft = focus.getText();
                 if (ft != null) focusedText = ft.toString().trim().toLowerCase(Locale.ROOT);
+                String vid = focus.getViewIdResourceName();
+                if (vid != null) focusedViewId = vid.toLowerCase(Locale.ROOT);
                 safeRecycle(focus);
             }
 
             if (!TextUtils.isEmpty(focusedText)) {
-                if (googleBlocked) {
+                boolean isGoogleSearchWidget = focusedViewId.contains("google")
+                        || focusedViewId.contains("qsb")
+                        || focusedViewId.contains("search_widget")
+                        || focusedText.contains("google.com");
+                if (googleBlocked && isGoogleSearchWidget) {
                     performGlobalAction(GLOBAL_ACTION_HOME);
                     mainHandler.post(() -> showBlockOverlay(launcherPkg, REASON_GOOGLE_SEARCH_BLOCKED));
                     return true;
@@ -1300,8 +1418,11 @@ public class AppBlockService extends AccessibilityService {
             }
         }
         if (!isBlocked && (blockAdultSites || blockedCategoriesCache.contains("ADULT"))) {
-            for (String kw : new String[]{"xxx", "porn", "xvideos", "xnxx", "pornhub", "redtube", "brazzers", "sex"}) {
+            for (String kw : new String[]{"xxx", "porn", "xvideos", "xnxx", "pornhub", "redtube", "brazzers", "hentai", "xhamster"}) {
                 if (url.contains(kw)) { isBlocked = true; reason = "ADULT_CONTENT"; break; }
+            }
+            if (!isBlocked && SEX_WORD_PATTERN.matcher(url).find()) {
+                isBlocked = true; reason = "ADULT_CONTENT";
             }
         }
         if (!isBlocked && blockedCategoriesCache.contains("GAMBLING")) {
@@ -1431,6 +1552,7 @@ public class AppBlockService extends AccessibilityService {
 
         String partner = !TextUtils.isEmpty(activeChatPartner) ? activeChatPartner : getCleanMessagingAppName(packageName);
         seenOnScreenMessages.add(partner + "|" + messageToSend);
+        markChatSeenIfNew(getCleanMessagingAppName(packageName), partner, messageToSend);
 
         String deviceId = prefsHelper.getDeviceId();
         if (!TextUtils.isEmpty(deviceId)) {
@@ -1463,7 +1585,10 @@ public class AppBlockService extends AccessibilityService {
         if (visibleTexts.isEmpty()) return;
         if (!partner.equals(seededChatPartner)) {
             seededChatPartner = partner;
-            for (String m : visibleTexts) seenOnScreenMessages.add(partner + "|" + m);
+            for (String m : visibleTexts) {
+                seenOnScreenMessages.add(partner + "|" + m);
+                markChatSeenIfNew("WhatsApp", partner, m);
+            }
             return;
         }
         String deviceId = prefsHelper.getDeviceId();
@@ -1474,6 +1599,7 @@ public class AppBlockService extends AccessibilityService {
             String key = partner + "|" + m;
             if (!seenOnScreenMessages.contains(key)) {
                 seenOnScreenMessages.add(key);
+                if (!markChatSeenIfNew("WhatsApp", partner, m)) continue;
                 firebaseHelper.uploadChatMessage(deviceId, today, "WhatsApp", pkg,
                         partner, partner, m, "INCOMING", "TEXT", null, now);
                 String matched = findMatchedKeyword(m);
@@ -1583,19 +1709,28 @@ public class AppBlockService extends AccessibilityService {
 
     private void refreshUsageIfNeeded() {
         long now = System.currentTimeMillis();
-        if (now - lastUsageCheckTime > USAGE_CHECK_INTERVAL_MS) {
-            lastUsageCheckTime = now;
-            long todayTotal = AppInfoHelper.getTodayTotalUsageMinutes(this);
-            prefsHelper.setTodayScreenTimeMin(todayTotal);
-            Map<String, Long> perApp = AppInfoHelper.getTodayAppUsageMinutes(this);
-            appUsageCache.clear();
-            appUsageCache.putAll(perApp);
-            long studyTotal = 0L;
-            for (String studyPkg : studyAppsCache) {
-                Long u = appUsageCache.get(studyPkg);
-                if (u != null) studyTotal += u;
-            }
-            dynamicStudyBonusMin = (int) (studyTotal / 2L);
+        if (now - lastUsageCheckTime > USAGE_CHECK_INTERVAL_MS && usageRefreshing.compareAndSet(false, true)) {
+            usageExecutor.execute(() -> {
+                try {
+                    long todayTotal = AppInfoHelper.getTodayTotalUsageMinutes(this);
+                    prefsHelper.setTodayScreenTimeMin(todayTotal);
+                    Map<String, Long> perApp = AppInfoHelper.getTodayAppUsageMinutes(this);
+                    synchronized (appUsageCache) {
+                        appUsageCache.clear();
+                        appUsageCache.putAll(perApp);
+                    }
+                    long studyTotal = 0L;
+                    for (String studyPkg : studyAppsCache) {
+                        Long u = perApp.get(studyPkg);
+                        if (u != null) studyTotal += u;
+                    }
+                    dynamicStudyBonusMin = (int) (studyTotal / 2L);
+                    lastUsageCheckTime = System.currentTimeMillis();
+                } catch (Exception ignored) {
+                } finally {
+                    usageRefreshing.set(false);
+                }
+            });
         }
     }
 
@@ -1642,7 +1777,10 @@ public class AppBlockService extends AccessibilityService {
     private boolean isPerAppLimitExceeded(String packageName) {
         Integer appLimit = perAppLimitsCache.get(packageName);
         if (appLimit == null || appLimit <= 0) return false;
-        Long used = appUsageCache.get(packageName);
+        Long used;
+        synchronized (appUsageCache) {
+            used = appUsageCache.get(packageName);
+        }
         return used != null && used >= appLimit;
     }
 
@@ -1676,7 +1814,15 @@ public class AppBlockService extends AccessibilityService {
             };
 
             String appName = "device".equals(packageName) ? "Device" : AppInfoHelper.getAppName(this, packageName);
-            if (REASON_GOOGLE_SEARCH_BLOCKED.equals(reason)) {
+            if (REASON_POWER_MENU_BLOCKED.equals(reason)) {
+                tvTitle.setText("ফোন বন্ধ করা নিষিদ্ধ 🔒");
+                tvSubtitle.setText("প্যারেন্টের অনুমতি বা PIN ছাড়া ফোন বন্ধ বা রিস্টার্ট করা যাবে না।");
+                btnRequestTime.setVisibility(View.GONE);
+            } else if (REASON_NETWORK_TOGGLE_BLOCKED.equals(reason)) {
+                tvTitle.setText("নেটওয়ার্ক গার্ড সক্রিয় 🛡️");
+                tvSubtitle.setText("প্যারেন্টের অনুমতি ছাড়া Wi-Fi বা মোবাইল ডাটা বন্ধ করা যাবে না।");
+                btnRequestTime.setVisibility(View.GONE);
+            } else if (REASON_GOOGLE_SEARCH_BLOCKED.equals(reason)) {
                 tvTitle.setText("গুগল সার্চ বন্ধ করা হয়েছে 🔍");
                 tvSubtitle.setText("প্যারেন্ট গুগল সার্চ ব্যবহার ব্লক করেছেন।");
             } else if (REASON_INSTANT_BLOCK.equals(reason)) {
@@ -1837,13 +1983,16 @@ public class AppBlockService extends AccessibilityService {
     public void onDestroy() {
         cleanupOnStop();
         imageExecutor.shutdownNow();
+        usageExecutor.shutdownNow();
         activeInstance = null;
         super.onDestroy();
     }
 
     private void cleanupOnStop() {
         removeBlockOverlay();
-        ChildSyncManager.getInstance(this).stop();
+        if (quickSettingsGuardHelper != null) {
+            quickSettingsGuardHelper.clearShields();
+        }
         mainHandler.removeCallbacks(mediaWatcherRunnable);
         mainHandler.removeCallbacks(liveTickerRunnable);
         if (prefsHelper != null) prefsHelper.setServiceRunning(false);
