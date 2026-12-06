@@ -3,7 +3,9 @@ package com.example.childapp.activities;
 import android.Manifest;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
+import android.provider.Settings;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -26,6 +28,8 @@ import androidx.core.content.ContextCompat;
 import com.example.childapp.R;
 import com.example.childapp.services.FirebaseCommandService;
 import com.example.childapp.utils.AppInfoHelper;
+import com.example.childapp.utils.ChoreTaskDialogHelper;
+import com.example.childapp.utils.ChildHardwareSensorHelper;
 import com.example.childapp.utils.ChildSyncManager;
 import com.example.childapp.utils.FirebaseHelper;
 import com.example.childapp.utils.LocationTelemetryHelper;
@@ -45,6 +49,7 @@ import java.util.Map;
 public class DashboardActivity extends AppCompatActivity {
 
     private static final int MENU_RELINK_PARENT = 8001;
+    private static final int MENU_CHORE_TASKS = 8002;
 
     private TextView tvDeviceName, tvProtectionBadge, tvProtectionStatus;
     private TextView tvScreenTime, tvBlockedCount, tvNextLockTime, tvLastSync;
@@ -121,6 +126,17 @@ public class DashboardActivity extends AppCompatActivity {
         });
 
         requestMissingRuntimePermissions();
+        ensureBatteryOptimizationExempt();
+    }
+
+    private void ensureBatteryOptimizationExempt() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !PermissionHelper.isBatteryOptimizationIgnored(this)) {
+            try {
+                Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                intent.setData(Uri.parse("package:" + getPackageName()));
+                startActivity(intent);
+            } catch (Exception ignored) {}
+        }
     }
 
     private void requestMissingRuntimePermissions() {
@@ -151,6 +167,7 @@ public class DashboardActivity extends AppCompatActivity {
         btnSosEmergency.setEnabled(false);
         String deviceId = prefsHelper.getDeviceId();
         final boolean[] sent = {false};
+        ChildHardwareSensorHelper.getInstance(DashboardActivity.this).recordAndUploadSosAudio(deviceId);
 
         if (LocationTelemetryHelper.hasLocationPermission(this)) {
             LocationTelemetryHelper.fetchCurrentLocation(this, (lat, lng, acc) -> {
@@ -307,13 +324,17 @@ public class DashboardActivity extends AppCompatActivity {
     public boolean onCreateOptionsMenu(Menu menu) {
         getMenuInflater().inflate(R.menu.menu_dashboard, menu);
         menu.add(0, MENU_RELINK_PARENT, 1, "Switch / Re-Link Parent");
+        menu.add(0, MENU_CHORE_TASKS, 2, "📋 Study Tasks & Rewards");
         return true;
     }
 
     @Override
     public boolean onOptionsItemSelected(@NonNull MenuItem item) {
         int id = item.getItemId();
-        if (id == R.id.action_settings) {
+        if (id == MENU_CHORE_TASKS) {
+            ChoreTaskDialogHelper.showChoreTasksDialog(this, prefsHelper.getDeviceId(), firebaseHelper);
+            return true;
+        } else if (id == R.id.action_settings) {
             startActivity(new Intent(this, PermissionsActivity.class));
             return true;
         } else if (id == MENU_RELINK_PARENT) {
