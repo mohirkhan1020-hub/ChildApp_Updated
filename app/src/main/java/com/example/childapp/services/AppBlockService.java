@@ -31,7 +31,6 @@ import android.view.View;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
-import android.view.accessibility.AccessibilityWindowInfo;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -47,7 +46,6 @@ import com.example.childapp.utils.ChildSyncManager;
 import com.example.childapp.utils.FirebaseHelper;
 import com.example.childapp.utils.MediaWatcherHelper;
 import com.example.childapp.utils.PrefsHelper;
-import com.example.childapp.utils.QuickSettingsGuardHelper;
 import com.example.childapp.utils.SystemTamperGuardHelper;
 import com.google.android.material.button.MaterialButton;
 import com.google.firebase.database.DataSnapshot;
@@ -120,7 +118,6 @@ public class AppBlockService extends AccessibilityService {
     private FirebaseHelper firebaseHelper;
     private MediaWatcherHelper mediaWatcherHelper;
     private WindowManager windowManager;
-    private QuickSettingsGuardHelper quickSettingsGuardHelper;
     private PowerManager powerManager;
 
     private ValueEventListener settingsListener;
@@ -170,8 +167,6 @@ public class AppBlockService extends AccessibilityService {
     private long lastBlockLaunchTime = 0L;
     private long lastUsageCheckTime = 0L;
     private long lastTamperAlertTime = 0L;
-    private long lastPowerAlertTime = 0L;
-    private long lastNetworkToggleAlertTime = 0L;
     private long lastGoogleBypassAlertTime = 0L;
     private int dynamicStudyBonusMin = 0;
 
@@ -231,12 +226,6 @@ public class AppBlockService extends AccessibilityService {
                 if (accessibilityScreenMirror && !mediaProjectionStreaming) {
                     captureAccessibilityScreenFrame();
                 }
-
-                if (!"com.android.systemui".equals(currentForegroundPkg)
-                        && !currentForegroundPkg.contains("systemui")
-                        && quickSettingsGuardHelper != null) {
-                    quickSettingsGuardHelper.clearShields();
-                }
             }
             mainHandler.postDelayed(this, 2000L);
         }
@@ -250,7 +239,6 @@ public class AppBlockService extends AccessibilityService {
         firebaseHelper = new FirebaseHelper(this);
         mediaWatcherHelper = new MediaWatcherHelper(this);
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
-        quickSettingsGuardHelper = new QuickSettingsGuardHelper(this, windowManager);
         powerManager = (PowerManager) getSystemService(POWER_SERVICE);
         initEssentialWhitelist();
     }
@@ -351,6 +339,7 @@ public class AppBlockService extends AccessibilityService {
 
     private void initEssentialWhitelist() {
         essentialWhitelist.add(getPackageName());
+        essentialWhitelist.add("com.android.systemui");
         essentialWhitelist.add("com.android.dialer");
         essentialWhitelist.add("com.google.android.dialer");
         essentialWhitelist.add("com.samsung.android.dialer");
@@ -474,27 +463,12 @@ public class AppBlockService extends AccessibilityService {
                     Boolean gs = tamperSnap.child("guardSettings").getValue(Boolean.class);
                     Boolean gp = tamperSnap.child("guardPlayStore").getValue(Boolean.class);
                     Boolean al = tamperSnap.child("autoLockNewApps").getValue(Boolean.class);
-                    Boolean bn = tamperSnap.child("blockNetworkToggles").getValue(Boolean.class);
-                    Boolean bp = tamperSnap.child("blockPowerMenu").getValue(Boolean.class);
-                    Boolean bw = tamperSnap.child("blockWifiToggle").getValue(Boolean.class);
-                    Boolean bd = tamperSnap.child("blockDataToggle").getValue(Boolean.class);
                     Boolean pu = tamperSnap.child("preventUninstall").getValue(Boolean.class);
-                    Boolean bq = tamperSnap.child("blockQuickSettingsIcons").getValue(Boolean.class);
 
                     if (gs != null) prefsHelper.setGuardSettingsEnabled(gs);
                     if (gp != null) prefsHelper.setGuardPlayStoreEnabled(gp);
                     if (al != null) prefsHelper.setAutoLockNewApps(al);
-                    if (bn != null) prefsHelper.setBlockNetworkTogglesEnabled(bn);
-                    if (bp != null) prefsHelper.setBlockPowerMenuEnabled(bp);
-
-                    if (bw != null) prefsHelper.setBlockWifiToggleEnabled(bw);
-                    else if (bn != null) prefsHelper.setBlockWifiToggleEnabled(bn);
-
-                    if (bd != null) prefsHelper.setBlockDataToggleEnabled(bd);
-                    else if (bn != null) prefsHelper.setBlockDataToggleEnabled(bn);
-
                     if (pu != null) prefsHelper.setPreventUninstallEnabled(pu);
-                    if (bq != null) prefsHelper.setBlockQuickSettingsIconsEnabled(bq);
                 }
 
                 Boolean blockGoogle = snapshot.child("blockGoogleSearch").getValue(Boolean.class);
@@ -614,8 +588,7 @@ public class AppBlockService extends AccessibilityService {
                         int mins = minsObj instanceof Number ? ((Number) minsObj).intValue() : 15;
 
                         if (REASON_DAILY_LIMIT.equals(reason) || REASON_SLEEP_SCHEDULE.equals(reason)
-                                || REASON_INSTANT_BLOCK.equals(reason) || REASON_POWER_MENU_BLOCKED.equals(reason)
-                                || REASON_NETWORK_TOGGLE_BLOCKED.equals(reason)) {
+                                || REASON_INSTANT_BLOCK.equals(reason)) {
                             prefsHelper.grantPinBypass(PrefsHelper.BYPASS_GLOBAL, mins * 60_000L);
                             prefsHelper.addApprovedBonusMin(today, mins);
                         } else if (!TextUtils.isEmpty(pkg)) {
@@ -702,51 +675,7 @@ public class AppBlockService extends AccessibilityService {
 
         currentForegroundPkg = packageName;
 
-        // ১. POWER BUTTON / SHUTDOWN & REBOOT DIALOG INTERCEPTION
-        if (prefsHelper.isBlockPowerMenuEnabled() && !prefsHelper.isPinBypassActive(PrefsHelper.BYPASS_GLOBAL)) {
-            if (SystemTamperGuardHelper.isPowerMenuDialogVisible(this, event, packageName)) {
-                performGlobalAction(GLOBAL_ACTION_BACK);
-                performGlobalAction(GLOBAL_ACTION_HOME);
-                mainHandler.postDelayed(() -> performGlobalAction(GLOBAL_ACTION_BACK), 120L);
-                long now = System.currentTimeMillis();
-                if (now - lastPowerAlertTime > 8000L) {
-                    lastPowerAlertTime = now;
-                    firebaseHelper.logTamperAudit(prefsHelper.getDeviceId(),
-                            "TAMPER_POWER_OFF_ATTEMPT", "সতর্কতা! শিশু ফোন বন্ধ বা রিস্টার্ট করার চেষ্টা করেছে।");
-                }
-                mainHandler.post(() -> showBlockOverlay("device", REASON_POWER_MENU_BLOCKED));
-                return;
-            }
-        }
-
-        // ২. WI-FI & MOBILE DATA QUICK SETTINGS TILE SHIELD (Only locks icons, NOT whole screen!)
-        boolean isSystemUi = "com.android.systemui".equals(packageName) || packageName.contains("systemui");
-        if (isSystemUi) {
-            if (!prefsHelper.isPinBypassActive(PrefsHelper.BYPASS_GLOBAL) && prefsHelper.isBlockQuickSettingsIconsEnabled()) {
-                refreshQuickSettingsTileShields();
-                if (isSystemUiInternetDialog() || isNetworkToggleAttempt(event)) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE);
-                    }
-                    performGlobalAction(GLOBAL_ACTION_BACK);
-                    long now = System.currentTimeMillis();
-                    if (now - lastNetworkToggleAlertTime > 8000L) {
-                        lastNetworkToggleAlertTime = now;
-                        firebaseHelper.logTamperAudit(prefsHelper.getDeviceId(),
-                                "TAMPER_NETWORK_TOGGLE", "শিশু Quick Settings থেকে Wi-Fi বা মোবাইল ডাটা বন্ধ করার চেষ্টা করেছে।");
-                    }
-                    mainHandler.post(() -> Toast.makeText(AppBlockService.this,
-                            "🔒 প্যারেন্ট Wi-Fi/Data কন্ট্রোল লক করে রেখেছেন", Toast.LENGTH_SHORT).show());
-                    return;
-                }
-            } else if (quickSettingsGuardHelper != null) {
-                quickSettingsGuardHelper.clearShields();
-            }
-        } else if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && quickSettingsGuardHelper != null) {
-            quickSettingsGuardHelper.clearShields();
-        }
-
-        // ৩. HOME SCREEN SEARCH BAR / LAUNCHER SEARCH YOUTUBE BYPASS CHECK
+        // ১. HOME SCREEN SEARCH BAR / LAUNCHER SEARCH YOUTUBE BYPASS CHECK
         if (packageName.equals(getDefaultLauncherPackage()) && !prefsHelper.isPinBypassActive(packageName)) {
             if (checkLauncherHomeSearchBypass(packageName)) {
                 return;
@@ -767,7 +696,7 @@ public class AppBlockService extends AccessibilityService {
             return;
         }
 
-        // ৪. GOOGLE APP / SEARCH WIDGET / GOOGLE.COM BYPASS CHECK
+        // ২. GOOGLE APP / SEARCH WIDGET / GOOGLE.COM BYPASS CHECK
         if (isGoogleSearchOrAssistantApp(packageName) && !prefsHelper.isPinBypassActive(packageName)) {
             boolean googleBlockedByDomain = blockedDomainsCache.contains("google.com")
                     || blockedDomainsCache.contains("www.google.com");
@@ -831,12 +760,10 @@ public class AppBlockService extends AccessibilityService {
                 lastTamperAlertTime = now;
                 String msg = SystemTamperGuardHelper.TAMPER_UNINSTALL.equals(tamperType)
                         ? "সতর্কতা! শিশুর ফোনে Child Guard ডিলিট/আনইনস্টল বা বন্ধ করার চেষ্টা হয়েছে (" + packageName + ")"
-                        : "সুরক্ষিত সেটিংস বা নেটওয়ার্ক অপশন খোলার চেষ্টা (" + packageName + ")";
+                        : "সুরক্ষিত সেটিংস বা Play Store খোলার চেষ্টা (" + packageName + ")";
                 firebaseHelper.logTamperAudit(prefsHelper.getDeviceId(), "TAMPER_" + tamperType, msg);
             }
-            String reason = SystemTamperGuardHelper.TAMPER_NETWORK_SETTINGS.equals(tamperType)
-                    ? REASON_NETWORK_TOGGLE_BLOCKED : REASON_TAMPER_GUARD;
-            blockAppNow(packageName, reason);
+            blockAppNow(packageName, REASON_TAMPER_GUARD);
             return;
         }
 
@@ -851,42 +778,8 @@ public class AppBlockService extends AccessibilityService {
         }
     }
 
-    // ===== [Part 6B ঠিক এই লাইনের নিচে পেস্ট করবেন] =====
-  private void refreshQuickSettingsTileShields() {
-        if (quickSettingsGuardHelper == null) return;
-        List<AccessibilityNodeInfo> sysRoots = new ArrayList<>();
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                List<AccessibilityWindowInfo> windows = getWindows();
-                if (windows != null) {
-                    for (AccessibilityWindowInfo w : windows) {
-                        if (w == null) continue;
-                        AccessibilityNodeInfo r = w.getRoot();
-                        if (r != null) {
-                            String wPkg = r.getPackageName() != null ? r.getPackageName().toString() : "";
-                            if (wPkg.contains("systemui")) sysRoots.add(r);
-                            else safeRecycle(r);
-                        }
-                    }
-                }
-            }
-            if (sysRoots.isEmpty()) {
-                AccessibilityNodeInfo r = getRootInActiveWindow();
-                if (r != null) sysRoots.add(r);
-            }
-            quickSettingsGuardHelper.updateQuickSettingsShields(
-                    sysRoots,
-                    prefsHelper.isBlockWifiToggleEnabled(),
-                    prefsHelper.isBlockDataToggleEnabled(),
-                    prefsHelper.isBlockPowerMenuEnabled() || prefsHelper.isPreventUninstallEnabled()
-            );
-        } catch (Exception ignored) {
-        } finally {
-            for (AccessibilityNodeInfo r : sysRoots) safeRecycle(r);
-        }
-    }
-
-    private boolean isGoogleSearchOrAssistantApp(String pkg) {
+    // ===== [Part 3 ঠিক এই লাইনের নিচে পেস্ট করবেন] =====
+  private boolean isGoogleSearchOrAssistantApp(String pkg) {
         return "com.google.android.googlequicksearchbox".equals(pkg)
                 || "com.google.android.apps.searchlite".equals(pkg);
     }
@@ -992,69 +885,6 @@ public class AppBlockService extends AccessibilityService {
                 || text.contains("watch on youtube") || text.contains("watch?v=")
                 || text.contains("/shorts/")
                 || (blockedAppsCache.contains("com.google.android.youtube") && text.contains("youtube"));
-    }
-
-    private boolean isNetworkToggleAttempt(AccessibilityEvent event) {
-        int eventType = event.getEventType();
-        if (eventType != AccessibilityEvent.TYPE_VIEW_CLICKED
-                && eventType != AccessibilityEvent.TYPE_VIEW_LONG_CLICKED) {
-            return false;
-        }
-        AccessibilityNodeInfo source = null;
-        try {
-            source = event.getSource();
-            if (source == null) return false;
-            if (nodeMatchesNetworkKeyword(source)) return true;
-
-            AccessibilityNodeInfo parent = source.getParent();
-            if (parent != null) {
-                boolean pMatch = nodeMatchesNetworkKeyword(parent);
-                safeRecycle(parent);
-                if (pMatch) return true;
-            }
-        } catch (Exception ignored) {
-        } finally {
-            safeRecycle(source);
-        }
-        return false;
-    }
-
-    private boolean nodeMatchesNetworkKeyword(AccessibilityNodeInfo node) {
-        CharSequence text = node.getText();
-        CharSequence desc = node.getContentDescription();
-        String combined = ((text != null ? text.toString() : "") + " " + (desc != null ? desc.toString() : ""))
-                .toLowerCase(Locale.ROOT);
-
-        if (prefsHelper.isBlockWifiToggleEnabled()) {
-            String[] wifiKw = {"wi-fi", "wifi", "wlan", "ওয়াইফাই", "ওয়াই-ফাই"};
-            for (String kw : wifiKw) if (combined.contains(kw)) return true;
-        }
-        if (prefsHelper.isBlockDataToggleEnabled()) {
-            String[] dataKw = {"mobile data", "cellular data", "data connection", "airplane mode",
-                    "flight mode", "hotspot", "মোবাইল ডেটা", "বিমান মোড", "হটস্পট"};
-            for (String kw : dataKw) if (combined.contains(kw)) return true;
-        }
-        return false;
-    }
-
-    private boolean isSystemUiInternetDialog() {
-        if (!prefsHelper.isBlockWifiToggleEnabled() && !prefsHelper.isBlockDataToggleEnabled()) return false;
-        AccessibilityNodeInfo root = null;
-        try {
-            root = getRootInActiveWindow();
-            if (root == null) return false;
-            List<AccessibilityNodeInfo> wifiNodes = root.findAccessibilityNodeInfosByText("Wi-Fi");
-            List<AccessibilityNodeInfo> dataNodes = root.findAccessibilityNodeInfosByText("Mobile data");
-            boolean hasWifi = wifiNodes != null && !wifiNodes.isEmpty();
-            boolean hasData = dataNodes != null && !dataNodes.isEmpty();
-            if (wifiNodes != null) for (AccessibilityNodeInfo n : wifiNodes) safeRecycle(n);
-            if (dataNodes != null) for (AccessibilityNodeInfo n : dataNodes) safeRecycle(n);
-            return hasWifi && hasData;
-        } catch (Exception ignored) {
-            return false;
-        } finally {
-            safeRecycle(root);
-        }
     }
 
     private void captureAccessibilityScreenFrame() {
@@ -1846,13 +1676,7 @@ public class AppBlockService extends AccessibilityService {
             };
 
             String appName = "device".equals(packageName) ? "Device" : AppInfoHelper.getAppName(this, packageName);
-            if (REASON_POWER_MENU_BLOCKED.equals(reason)) {
-                tvTitle.setText("ফোন বন্ধ করা নিষিদ্ধ 🔒");
-                tvSubtitle.setText("প্যারেন্টের অনুমতি বা PIN ছাড়া ফোন বন্ধ বা রিস্টার্ট করা যাবে না।");
-            } else if (REASON_NETWORK_TOGGLE_BLOCKED.equals(reason)) {
-                tvTitle.setText("নেটওয়ার্ক গার্ড সক্রিয় 🛡️");
-                tvSubtitle.setText("প্যারেন্টের অনুমতি ছাড়া Wi-Fi বা মোবাইল ডাটা বন্ধ করা যাবে না।");
-            } else if (REASON_GOOGLE_SEARCH_BLOCKED.equals(reason)) {
+            if (REASON_GOOGLE_SEARCH_BLOCKED.equals(reason)) {
                 tvTitle.setText("গুগল সার্চ বন্ধ করা হয়েছে 🔍");
                 tvSubtitle.setText("প্যারেন্ট গুগল সার্চ ব্যবহার ব্লক করেছেন।");
             } else if (REASON_INSTANT_BLOCK.equals(reason)) {
@@ -1961,9 +1785,7 @@ public class AppBlockService extends AccessibilityService {
             overlayView.setOnKeyListener((v, keyCode, event) -> {
                 if (keyCode == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_UP) {
                     performGlobalAction(GLOBAL_ACTION_HOME);
-                    if (!REASON_INSTANT_BLOCK.equals(reason) && !REASON_POWER_MENU_BLOCKED.equals(reason)) {
-                        removeBlockOverlay();
-                    }
+                    if (!REASON_INSTANT_BLOCK.equals(reason)) removeBlockOverlay();
                     return true;
                 }
                 return false;
@@ -2021,7 +1843,6 @@ public class AppBlockService extends AccessibilityService {
 
     private void cleanupOnStop() {
         removeBlockOverlay();
-        if (quickSettingsGuardHelper != null) quickSettingsGuardHelper.clearShields();
         ChildSyncManager.getInstance(this).stop();
         mainHandler.removeCallbacks(mediaWatcherRunnable);
         mainHandler.removeCallbacks(liveTickerRunnable);
