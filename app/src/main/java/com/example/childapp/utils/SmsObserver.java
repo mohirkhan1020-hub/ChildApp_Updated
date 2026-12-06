@@ -15,17 +15,30 @@ import androidx.core.content.ContextCompat;
 
 import com.example.childapp.receivers.SmsReceiver;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Locale;
 
-/**
- * Monitors content://sms for both OUTGOING (Sent) and INCOMING SMS messages.
- */
 public class SmsObserver extends ContentObserver {
 
     private final Context context;
     private final PrefsHelper prefsHelper;
     private final FirebaseHelper firebaseHelper;
     private long lastTriggerMs = 0L;
+
+    private static class PendingSms {
+        final long id;
+        final String address, body, direction;
+        final long date;
+        PendingSms(long id, String address, String body, String direction, long date) {
+            this.id = id;
+            this.address = address;
+            this.body = body;
+            this.direction = direction;
+            this.date = date;
+        }
+    }
 
     public SmsObserver(Context context, Handler handler) {
         super(handler);
@@ -44,7 +57,7 @@ public class SmsObserver extends ContentObserver {
         }
 
         long now = System.currentTimeMillis();
-        if (now - lastTriggerMs < 1500L) return;
+        if (now - lastTriggerMs < 800L) return;
         lastTriggerMs = now;
 
         syncLatestSms();
@@ -74,48 +87,62 @@ public class SmsObserver extends ContentObserver {
             int typeIdx = cursor.getColumnIndex(Telephony.Sms.TYPE);
             int dateIdx = cursor.getColumnIndex(Telephony.Sms.DATE);
 
-            long smsId = idIdx != -1 ? cursor.getLong(idIdx) : -1L;
-            if (smsId <= 0) return;
-
             long prevId = prefsHelper.getLastSyncedSmsId();
+            long topId = idIdx != -1 ? cursor.getLong(idIdx) : -1L;
+            if (topId <= 0) return;
+
             if (prevId < 0) {
-                // First seed: avoid dumping old SMS history
-                prefsHelper.setLastSyncedSmsId(smsId);
+                prefsHelper.setLastSyncedSmsId(topId);
                 return;
             }
-            if (smsId <= prevId) return;
+            if (topId <= prevId) return;
 
-            int type = typeIdx != -1 ? cursor.getInt(typeIdx) : Telephony.Sms.MESSAGE_TYPE_INBOX;
-            if (type != Telephony.Sms.MESSAGE_TYPE_INBOX && type != Telephony.Sms.MESSAGE_TYPE_SENT) {
-                return; // Wait until draft/queued transitions to SENT
-            }
+            List<PendingSms> batch = new ArrayList<>();
+            long highestProcessedId = prevId;
+            int guard = 0;
+            do {
+                long smsId = idIdx != -1 ? cursor.getLong(idIdx) : -1L;
+                if (smsId <= prevId || guard++ >= 20) break;
 
-            prefsHelper.setLastSyncedSmsId(smsId);
-
-            String address = addrIdx != -1 ? cursor.getString(addrIdx) : "";
-            String body = bodyIdx != -1 ? cursor.getString(bodyIdx) : "";
-            long date = dateIdx != -1 ? cursor.getLong(dateIdx) : System.currentTimeMillis();
-            if (TextUtils.isEmpty(address) || TextUtils.isEmpty(body)) return;
-
-            String direction = (type == Telephony.Sms.MESSAGE_TYPE_SENT) ? "OUTGOING" : "INCOMING";
-
-            // Skip duplicate if SmsReceiver just uploaded this exact incoming SMS
-            if ("INCOMING".equals(direction)) {
-                String key = address + "|" + body.trim();
-                if (key.equals(SmsReceiver.lastBroadcastKey)
-                        && (System.currentTimeMillis() - SmsReceiver.lastBroadcastTime) < 15_000L) {
-                    return;
+                int type = typeIdx != -1 ? cursor.getInt(typeIdx) : Telephony.Sms.MESSAGE_TYPE_INBOX;
+                if (type != Telephony.Sms.MESSAGE_TYPE_INBOX && type != Telephony.Sms.MESSAGE_TYPE_SENT) {
+                    continue;
                 }
-            }
 
-            String contactName = resolveContactName(address);
+                if (smsId > highestProcessedId) highestProcessedId = smsId;
+                String address = addrIdx != -1 ? cursor.getString(addrIdx) : "";
+                String body = bodyIdx != -1 ? cursor.getString(bodyIdx) : "";
+                long date = dateIdx != -1 ? cursor.getLong(dateIdx) : System.currentTimeMillis();
+                if (TextUtils.isEmpty(address) || TextUtils.isEmpty(body)) continue;
+
+                String direction = (type == Telephony.Sms.MESSAGE_TYPE_SENT) ? "OUTGOING" : "INCOMING";
+                if ("INCOMING".equals(direction)) {
+                    String key = address + "|" + body.trim();
+                    if (key.equals(SmsReceiver.lastBroadcastKey)
+                            && (System.currentTimeMillis() - SmsReceiver.lastBroadcastTime) < 15_000L) {
+                        continue;
+                    }
+                }
+                batch.add(new PendingSms(smsId, address, body.trim(), direction, date));
+            } while (cursor.moveToNext());
+
+            if (highestProcessedId > prevId) {
+                prefsHelper.setLastSyncedSmsId(highestProcessedId);
+            }
+            if (batch.isEmpty()) return;
+
+            Collections.reverse(batch);
             String deviceId = prefsHelper.getDeviceId();
             String today = AppInfoHelper.getTodayDateKey();
 
             firebaseHelper.ensureSignedIn(ok -> {
                 if (!ok) return;
-                firebaseHelper.uploadSmsLog(deviceId, today, address, contactName, body.trim(), direction, date, null);
-                checkSocialKeywords(deviceId, today, contactName, body.trim(), direction, date);
+                for (PendingSms sms : batch) {
+                    String contactName = resolveContactName(sms.address);
+                    firebaseHelper.uploadSmsLog(deviceId, today, sms.address, contactName,
+                            sms.body, sms.direction, sms.date, null);
+                    checkSocialKeywords(deviceId, today, contactName, sms.body, sms.direction, sms.date);
+                }
             });
         } catch (SecurityException ignored) {
         } finally {
