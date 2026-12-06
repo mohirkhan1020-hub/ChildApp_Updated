@@ -3,6 +3,7 @@ package com.example.childapp.activities;
 import android.Manifest;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -62,9 +63,19 @@ public class DashboardActivity extends AppCompatActivity {
         }
     };
 
-    private final ActivityResultLauncher<String[]> runtimePermLauncher =
-            registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(), result ->
+    private final ActivityResultLauncher<String> bgLocPermLauncher =
+            registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted ->
                     ChildSyncManager.getInstance(this).start());
+
+    private final ActivityResultLauncher<String[]> runtimePermLauncher =
+            registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(), result -> {
+                ChildSyncManager.getInstance(this).start();
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                        && LocationTelemetryHelper.hasLocationPermission(this)
+                        && !LocationTelemetryHelper.hasBackgroundLocationPermission(this)) {
+                    try { bgLocPermLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION); } catch (Exception ignored) {}
+                }
+            });
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -129,6 +140,10 @@ public class DashboardActivity extends AppCompatActivity {
         }
         if (!needed.isEmpty()) {
             runtimePermLauncher.launch(needed.toArray(new String[0]));
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                && LocationTelemetryHelper.hasLocationPermission(this)
+                && !LocationTelemetryHelper.hasBackgroundLocationPermission(this)) {
+            try { bgLocPermLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION); } catch (Exception ignored) {}
         }
     }
 
