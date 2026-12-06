@@ -11,7 +11,7 @@
         android:layout_height="140dp"
         app:cardBackgroundColor="@color/colorPrimaryContainer"
         app:cardCornerRadius="70dp"
-        app:cardElevation="0dp"
+        app:cardElevation="2dp"
         app:layout_constraintBottom_toTopOf="@id/tvSlideTitle"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
