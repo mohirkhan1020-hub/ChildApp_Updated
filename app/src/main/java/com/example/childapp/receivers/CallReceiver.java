@@ -7,7 +7,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
-import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
@@ -27,8 +26,6 @@ import com.example.childapp.utils.PrefsHelper;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public class CallReceiver extends BroadcastReceiver {
-
-    private static volatile long lastLoggedCallTimestamp = 0L;
 
     @SuppressLint("MissingPermission")
     @Override
@@ -50,7 +47,7 @@ public class CallReceiver extends BroadcastReceiver {
             String incomingNumber = intent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER);
             if (!TextUtils.isEmpty(incomingNumber) && prefsHelper.isBlockUnknownCallsEnabled()) {
                 if (!isNumberInContacts(context, incomingNumber)) {
-                    rejectOrSilenceCall(context);
+                    rejectCallSafely(context);
                     final PendingResult pendingResult = goAsync();
                     final AtomicBoolean finished = new AtomicBoolean(false);
                     Runnable safeFinish = () -> {
@@ -96,6 +93,7 @@ public class CallReceiver extends BroadcastReceiver {
         PrefsHelper prefsHelper = new PrefsHelper(context);
         FirebaseHelper firebaseHelper = new FirebaseHelper(context);
         String deviceId = prefsHelper.getDeviceId();
+        long savedLastTs = prefsHelper.getLastLoggedCallTimestamp();
 
         Cursor cursor = null;
         try {
@@ -125,8 +123,14 @@ public class CallReceiver extends BroadcastReceiver {
                 long duration = durIdx != -1 ? cursor.getLong(durIdx) : 0L;
                 long callDate = dateIdx != -1 ? cursor.getLong(dateIdx) : 0L;
 
-                if (callDate > lastLoggedCallTimestamp && !TextUtils.isEmpty(number)) {
-                    lastLoggedCallTimestamp = callDate;
+                if (savedLastTs == 0L && (System.currentTimeMillis() - callDate) > 5 * 60_000L) {
+                    prefsHelper.setLastLoggedCallTimestamp(callDate);
+                    onDone.run();
+                    return;
+                }
+
+                if (callDate > savedLastTs && !TextUtils.isEmpty(number)) {
+                    prefsHelper.setLastLoggedCallTimestamp(callDate);
                     final String contactName = TextUtils.isEmpty(name) ? getContactName(context, number) : name;
 
                     final String callType;
@@ -187,20 +191,13 @@ public class CallReceiver extends BroadcastReceiver {
     }
 
     @SuppressLint("MissingPermission")
-    private void rejectOrSilenceCall(Context context) {
+    private void rejectCallSafely(Context context) {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 TelecomManager telecomManager = (TelecomManager) context.getSystemService(Context.TELECOM_SERVICE);
                 if (telecomManager != null) {
                     telecomManager.endCall();
-                    return;
                 }
-            }
-        } catch (Exception ignored) {}
-        try {
-            AudioManager audioManager = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
-            if (audioManager != null) {
-                audioManager.setRingerMode(AudioManager.RINGER_MODE_SILENT);
             }
         } catch (Exception ignored) {}
     }
