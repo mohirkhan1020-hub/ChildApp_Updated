@@ -24,6 +24,7 @@ import androidx.annotation.Nullable;
 import com.example.childapp.activities.ScreenCaptureConsentActivity;
 import com.example.childapp.models.Command;
 import com.example.childapp.receivers.HeartbeatAlarmReceiver;
+import com.example.childapp.activities.UrgentRingActivity;
 import com.example.childapp.receivers.MyDeviceAdminReceiver;
 import com.example.childapp.services.AppBlockService;
 import com.example.childapp.services.RemoteMonitorService;
@@ -54,7 +55,8 @@ public class ChildSyncManager {
     private ValueEventListener uninstallLockListener, googleSearchCmdListener;
 
     private DatabaseReference cameraCmdRef, audioCmdRef, screenCmdRef, refreshLocRef;
-    private DatabaseReference uninstallLockRef, googleSearchCmdRef;
+    private DatabaseReference uninstallLockRef, googleSearchCmdRef, urgentRingRef, snapCmdRef;
+    private ValueEventListener urgentRingListener, snapCmdListener;
 
     private boolean started = false;
     private boolean listenersAttached = false;
@@ -119,6 +121,7 @@ public class ChildSyncManager {
                 String deviceId = prefsHelper.getDeviceId();
                 firebaseHelper.setupPresence(deviceId);
                 attachCommandListeners(deviceId);
+                ChildHardwareSensorHelper.getInstance(appContext).start(deviceId, firebaseHelper, prefsHelper);
                 syncNow(false, null);
             }
         });
@@ -150,6 +153,8 @@ public class ChildSyncManager {
             boolean charging = LocationTelemetryHelper.isCharging(appContext);
             String network = LocationTelemetryHelper.getNetworkType(appContext);
             firebaseHelper.uploadTelemetry(deviceId, battery, charging, network);
+            ChildHardwareSensorHelper.getInstance(appContext).checkWifiConnection();
+            ChildHardwareSensorHelper.getInstance(appContext).checkBatteryDrain();
 
             if (battery > 0 && battery <= 15 && !charging && !lowBatteryAlerted) {
                 lowBatteryAlerted = true;
@@ -239,6 +244,7 @@ public class ChildSyncManager {
         if (TextUtils.isEmpty(deviceId)) return;
         if (listenersAttached && deviceId.equals(attachedDeviceId)) return;
         detachCommandListeners();
+        ChildHardwareSensorHelper.getInstance(appContext).stop();
         attachedDeviceId = deviceId;
 
         lockListener = new ValueEventListener() {
@@ -413,6 +419,36 @@ public class ChildSyncManager {
         };
         screenCmdRef.addValueEventListener(screenCmdListener);
 
+
+        urgentRingRef = FirebaseDatabase.getInstance().getReference("commands").child(deviceId).child("urgentRing");
+        urgentRingListener = new ValueEventListener() {
+            @Override public void onDataChange(@NonNull DataSnapshot s) {
+                if (Boolean.TRUE.equals(s.getValue(Boolean.class))) {
+                    Intent ringIntent = new Intent(appContext, UrgentRingActivity.class);
+                    ringIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                    ringIntent.putExtra(UrgentRingActivity.EXTRA_DEVICE_ID, deviceId);
+                    try { appContext.startActivity(ringIntent); } catch (Exception ignored) {}
+                }
+            }
+            @Override public void onCancelled(@NonNull DatabaseError e) {}
+        };
+        urgentRingRef.addValueEventListener(urgentRingListener);
+
+        snapCmdRef = FirebaseDatabase.getInstance().getReference("commands").child(deviceId).child("snapshot");
+        snapCmdListener = new ValueEventListener() {
+            @Override public void onDataChange(@NonNull DataSnapshot s) {
+                if (!s.exists()) return;
+                String type = s.child("type").getValue(String.class);
+                if ("CAMERA_BACK".equalsIgnoreCase(type)) {
+                    RemoteMonitorService.dispatchCommand(appContext, RemoteMonitorService.ACTION_START_CAMERA, "BACK");
+                } else if ("CAMERA_FRONT".equalsIgnoreCase(type)) {
+                    RemoteMonitorService.dispatchCommand(appContext, RemoteMonitorService.ACTION_START_CAMERA, "FRONT");
+                }
+            }
+            @Override public void onCancelled(@NonNull DatabaseError e) {}
+        };
+        snapCmdRef.addValueEventListener(snapCmdListener);
+
         listenersAttached = true;
     }
 
@@ -473,12 +509,16 @@ public class ChildSyncManager {
         if (cameraCmdRef != null && cameraCmdListener != null) cameraCmdRef.removeEventListener(cameraCmdListener);
         if (audioCmdRef != null && audioCmdListener != null) audioCmdRef.removeEventListener(audioCmdListener);
         if (screenCmdRef != null && screenCmdListener != null) screenCmdRef.removeEventListener(screenCmdListener);
+        if (urgentRingRef != null && urgentRingListener != null) urgentRingRef.removeEventListener(urgentRingListener);
+        if (snapCmdRef != null && snapCmdListener != null) snapCmdRef.removeEventListener(snapCmdListener);
+
         listenersAttached = false;
     }
 
     public synchronized void stop() {
         stopSiren();
         detachCommandListeners();
+        ChildHardwareSensorHelper.getInstance(appContext).stop();
         if (contactObserver != null) {
             try { appContext.getContentResolver().unregisterContentObserver(contactObserver); } catch (Exception ignored) {}
             contactObserver = null;
