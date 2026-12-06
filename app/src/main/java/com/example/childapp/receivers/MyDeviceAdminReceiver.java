@@ -38,7 +38,7 @@ public class MyDeviceAdminReceiver extends DeviceAdminReceiver {
     public CharSequence onDisableRequested(@NonNull Context context, @NonNull Intent intent) {
         Log.w(TAG, "Device Admin disable requested!");
         PrefsHelper prefsHelper = new PrefsHelper(context);
-        if (prefsHelper.isDeviceLinked()) {
+        if (prefsHelper.isDeviceLinked() && prefsHelper.isPreventUninstallEnabled()) {
             new FirebaseHelper(context).sendAlert(
                     prefsHelper.getDeviceId(),
                     "ADMIN_DISABLE_ATTEMPT",
@@ -53,7 +53,7 @@ public class MyDeviceAdminReceiver extends DeviceAdminReceiver {
         super.onDisabled(context, intent);
         Log.e(TAG, "Device Admin disabled!");
         PrefsHelper prefsHelper = new PrefsHelper(context);
-        if (prefsHelper.isDeviceLinked()) {
+        if (prefsHelper.isDeviceLinked() && prefsHelper.isPreventUninstallEnabled()) {
             new FirebaseHelper(context).sendAlert(
                     prefsHelper.getDeviceId(),
                     "ADMIN_DISABLED",
