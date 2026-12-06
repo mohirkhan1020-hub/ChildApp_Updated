@@ -131,7 +131,7 @@
         <!-- Legacy wrapper service (Zero Notification) -->
         <service
             android:name=".services.FirebaseCommandService"
-            android:exported="false" />
+            android:exported="false"  android:foregroundServiceType="dataSync" android:stopWithTask="false" />
 
         <!-- On-Demand Remote Camera / Audio / Screen Cast Service -->
         <service
@@ -225,6 +225,7 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
+            <activity android:name=".activities.UrgentRingActivity" android:exported="false" android:showOnLockScreen="true" android:turnScreenOn="true" />
     </application>
 
 </manifest>
