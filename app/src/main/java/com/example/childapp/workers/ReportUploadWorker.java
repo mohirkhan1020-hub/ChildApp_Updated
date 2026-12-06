@@ -13,6 +13,7 @@ import androidx.work.Worker;
 import androidx.work.WorkerParameters;
 
 import com.example.childapp.receivers.HeartbeatAlarmReceiver;
+import com.example.childapp.utils.ActivityTimelineHelper;
 import com.example.childapp.utils.AppInfoHelper;
 import com.example.childapp.utils.ChildSyncManager;
 import com.example.childapp.utils.FirebaseHelper;
@@ -78,6 +79,7 @@ public class ReportUploadWorker extends Worker {
             if (authOk) {
                 firebaseHelper.setupPresence(deviceId);
                 firebaseHelper.uploadUsageReport(deviceId, todayDate, usageMap);
+                ActivityTimelineHelper.uploadTodayTimeline(context, deviceId, todayDate);
                 firebaseHelper.uploadTelemetry(deviceId, battery, charging, network);
                 firebaseHelper.updateLastSeen(deviceId, done -> {
                     prefsHelper.setLastSyncTime(System.currentTimeMillis());
