@@ -22,6 +22,7 @@ import androidx.core.content.ContextCompat;
 
 import com.example.childapp.R;
 import com.example.childapp.receivers.MyDeviceAdminReceiver;
+import com.example.childapp.utils.LocationTelemetryHelper;
 import com.example.childapp.utils.PermissionHelper;
 import com.example.childapp.utils.PrefsHelper;
 import com.google.android.material.button.MaterialButton;
@@ -36,12 +37,17 @@ public class PermissionsActivity extends AppCompatActivity {
     private MaterialButton btnContinue;
     private PrefsHelper prefsHelper;
 
+    private boolean askedBgLocation = false;
     private boolean askedAllFilesAccess = false;
     private boolean askedOverlayAccess = false;
     private boolean askedBatteryOptimization = false;
 
     private final ActivityResultLauncher<String[]> runtimePermissionsLauncher =
             registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(), result ->
+                    checkSpecialPermissionsAndProceed());
+
+    private final ActivityResultLauncher<String> bgLocationLauncher =
+            registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted ->
                     checkSpecialPermissionsAndProceed());
 
     private final ActivityResultLauncher<Intent> deviceAdminLauncher =
@@ -162,6 +168,18 @@ public class PermissionsActivity extends AppCompatActivity {
 
     @SuppressLint("BatteryLife")
     private void checkSpecialPermissionsAndProceed() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                && LocationTelemetryHelper.hasLocationPermission(this)
+                && !LocationTelemetryHelper.hasBackgroundLocationPermission(this)
+                && !askedBgLocation) {
+            askedBgLocation = true;
+            try {
+                Toast.makeText(this, "Select 'Allow all the time' for continuous safety location", Toast.LENGTH_LONG).show();
+                bgLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION);
+                return;
+            } catch (Exception ignored) {}
+        }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
                 && !Environment.isExternalStorageManager()
                 && !askedAllFilesAccess) {
