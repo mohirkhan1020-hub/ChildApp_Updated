@@ -275,8 +275,8 @@ public class ThreatMonitorService extends NotificationListenerService {
 
     private boolean isWhatsAppNoise(String lowerMsg) {
         return lowerMsg.contains("checking for new messages")
-                || lowerMsg.matches("^\d+\s+new messages.*")
-                || lowerMsg.matches("^\d+\s+messages from \d+ chats.*")
+                || lowerMsg.matches("^\\d+\\s+new messages.*")
+                || lowerMsg.matches("^\\d+\\s+messages from \\d+ chats.*")
                 || lowerMsg.contains("whatsapp web is currently active")
                 || lowerMsg.contains("backup in progress")
                 || lowerMsg.contains("missed voice call")
