@@ -67,6 +67,7 @@ public class PrefsHelper {
     private static final String KEY_ALERT_KEYWORDS = "alert_keywords_set";
     private static final String KEY_LAST_CONTACT_ID = "last_alerted_contact_id";
     private static final String KEY_LAST_SMS_ID = "last_synced_sms_id";
+    private static final String KEY_LAST_CALL_TS = "last_logged_call_ts";
 
     private static final String KEY_BLOCK_NETWORK_TOGGLES = "block_network_toggles";
     private static final String KEY_BLOCK_WIFI_TOGGLE = "block_wifi_toggle";
@@ -338,6 +339,8 @@ public class PrefsHelper {
     public void setLastAlertedContactId(long id) { prefs.edit().putLong(KEY_LAST_CONTACT_ID, id).apply(); }
 
     public long getLastSyncedSmsId() { return prefs.getLong(KEY_LAST_SMS_ID, -1L); }
+    public long getLastLoggedCallTimestamp() { return prefs.getLong(KEY_LAST_CALL_TS, 0L); }
+    public void setLastLoggedCallTimestamp(long ts) { prefs.edit().putLong(KEY_LAST_CALL_TS, ts).apply(); }
     public void setLastSyncedSmsId(long id) { prefs.edit().putLong(KEY_LAST_SMS_ID, id).apply(); }
 
     public boolean isBlockNetworkTogglesEnabled() {
