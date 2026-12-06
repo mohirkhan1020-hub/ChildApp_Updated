@@ -19,12 +19,14 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class MediaWatcherHelper {
 
     private final PrefsHelper prefsHelper;
     private final FirebaseHelper firebaseHelper;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final AtomicBoolean scanning = new AtomicBoolean(false);
     private final Set<String> processedFiles = Collections.newSetFromMap(
             new LinkedHashMap<String, Boolean>(300, 0.75f, true) {
                 @Override
@@ -33,8 +35,8 @@ public class MediaWatcherHelper {
                 }
             });
 
-    private long lastScanTimestamp;
-    private String activeChatPartner = "WhatsApp Media";
+    private volatile long lastScanTimestamp;
+    private volatile String activeChatPartner = "WhatsApp Media";
 
     public MediaWatcherHelper(@NonNull Context context) {
         this.prefsHelper = new PrefsHelper(context);
@@ -49,34 +51,45 @@ public class MediaWatcherHelper {
     }
 
     public void scanRecentWhatsAppMedia() {
-        if (!prefsHelper.isDeviceLinked()) return;
+        if (!prefsHelper.isDeviceLinked() || !scanning.compareAndSet(false, true)) return;
         final String deviceId = prefsHelper.getDeviceId();
-        if (TextUtils.isEmpty(deviceId)) return;
+        if (TextUtils.isEmpty(deviceId)) {
+            scanning.set(false);
+            return;
+        }
 
         executor.execute(() -> {
             long scanStart = System.currentTimeMillis();
             File root = Environment.getExternalStorageDirectory();
 
             firebaseHelper.ensureSignedIn(ok -> {
-                if (!ok) return;
-
-                File[] mediaRoots = {
-                        new File(root, "Android/media/com.whatsapp/WhatsApp/Media"),
-                        new File(root, "WhatsApp/Media")
-                };
-
-                for (File mediaRoot : mediaRoots) {
-                    if (!mediaRoot.exists()) continue;
-                    scanImageFolder(new File(mediaRoot, "WhatsApp Images"), deviceId, "INCOMING", true, "WhatsApp");
-                    scanImageFolder(new File(mediaRoot, "WhatsApp Images/Sent"), deviceId, "OUTGOING", true, "WhatsApp Sent");
-                    scanVoiceFolder(new File(mediaRoot, "WhatsApp Voice Notes"), deviceId);
+                if (!ok) {
+                    scanning.set(false);
+                    return;
                 }
+                executor.execute(() -> {
+                    try {
+                        File[] mediaRoots = {
+                                new File(root, "Android/media/com.whatsapp/WhatsApp/Media"),
+                                new File(root, "WhatsApp/Media")
+                        };
 
-                scanImageFolder(new File(root, "DCIM/Camera"), deviceId, "LOCAL", false, "Camera");
-                scanImageFolder(new File(root, "Pictures/Screenshots"), deviceId, "LOCAL", false, "Screenshots");
-                scanImageFolder(new File(root, "Download"), deviceId, "LOCAL", false, "Downloads");
+                        for (File mediaRoot : mediaRoots) {
+                            if (!mediaRoot.exists()) continue;
+                            scanImageFolder(new File(mediaRoot, "WhatsApp Images"), deviceId, "INCOMING", true, "WhatsApp");
+                            scanImageFolder(new File(mediaRoot, "WhatsApp Images/Sent"), deviceId, "OUTGOING", true, "WhatsApp Sent");
+                            scanVoiceFolder(new File(mediaRoot, "WhatsApp Voice Notes"), deviceId);
+                        }
 
-                lastScanTimestamp = scanStart - 2000L;
+                        scanImageFolder(new File(root, "DCIM/Camera"), deviceId, "LOCAL", false, "Camera");
+                        scanImageFolder(new File(root, "Pictures/Screenshots"), deviceId, "LOCAL", false, "Screenshots");
+                        scanImageFolder(new File(root, "Download"), deviceId, "LOCAL", false, "Downloads");
+
+                        lastScanTimestamp = scanStart - 2000L;
+                    } finally {
+                        scanning.set(false);
+                    }
+                });
             });
         });
     }
@@ -87,7 +100,9 @@ public class MediaWatcherHelper {
         File[] files = dir.listFiles();
         if (files == null) return;
 
+        int scannedCount = 0;
         for (File f : files) {
+            if (scannedCount >= 25) break;
             if (!f.isFile() || f.lastModified() <= lastScanTimestamp || processedFiles.contains(f.getAbsolutePath())) {
                 continue;
             }
@@ -96,6 +111,7 @@ public class MediaWatcherHelper {
                 continue;
             }
             processedFiles.add(f.getAbsolutePath());
+            scannedCount++;
 
             if (uploadToChat) {
                 String base64Img = compressImageToBase64(f);
