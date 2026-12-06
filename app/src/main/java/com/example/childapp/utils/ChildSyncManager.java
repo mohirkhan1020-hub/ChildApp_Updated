@@ -22,9 +22,9 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.example.childapp.activities.ScreenCaptureConsentActivity;
+import com.example.childapp.activities.UrgentRingActivity;
 import com.example.childapp.models.Command;
 import com.example.childapp.receivers.HeartbeatAlarmReceiver;
-import com.example.childapp.activities.UrgentRingActivity;
 import com.example.childapp.receivers.MyDeviceAdminReceiver;
 import com.example.childapp.services.AppBlockService;
 import com.example.childapp.services.RemoteMonitorService;
@@ -402,8 +402,7 @@ public class ChildSyncManager {
                     if (t != null) cmdTime = t;
                 }
                 if (active) {
-                    if (cmdTime > 0 && (System.currentTimeMillis() - cmdTime) > 120_000L
-                            && !RemoteMonitorService.isProjectionStreaming()) {
+                    if (cmdTime > 0 && (System.currentTimeMillis() - cmdTime) > 120_000L) {
                         snapshot.getRef().child("active").setValue(false);
                         lastScreenActive = false;
                         return;
@@ -415,9 +414,7 @@ public class ChildSyncManager {
                         boolean needProjection = "PROJECTION".equalsIgnoreCase(mode) || Build.VERSION.SDK_INT < Build.VERSION_CODES.R;
                         if (needProjection) {
                             long now = System.currentTimeMillis();
-                            if (!RemoteMonitorService.isProjectionStreaming()
-                                    && !ScreenCaptureConsentActivity.isConsentOpen
-                                    && (now - lastConsentLaunchMs) > 10_000L) {
+                            if (!ScreenCaptureConsentActivity.isConsentOpen && (now - lastConsentLaunchMs) > 10_000L) {
                                 lastConsentLaunchMs = now;
                                 try {
                                     Context launcherCtx = AppBlockService.getInstance() != null ? AppBlockService.getInstance() : appContext;
@@ -440,7 +437,6 @@ public class ChildSyncManager {
             @Override public void onCancelled(@NonNull DatabaseError error) {}
         };
         screenCmdRef.addValueEventListener(screenCmdListener);
-
 
         urgentRingRef = FirebaseDatabase.getInstance().getReference("commands").child(deviceId).child("urgentRing");
         urgentRingListener = new ValueEventListener() {
