@@ -64,7 +64,11 @@ public class BlockScreenActivity extends AppCompatActivity {
         String appName = (!TextUtils.isEmpty(blockedPackage) && !"device".equals(blockedPackage))
                 ? AppInfoHelper.getAppName(this, blockedPackage) : "Device";
 
-        if (AppBlockService.REASON_POWER_MENU_BLOCKED.equals(blockReason)) {
+        if (AppBlockService.REASON_APP_SCHEDULE.equals(blockReason)) {
+            tvTitle.setText("অ্যাপ ব্যবহারের সময় শেষ ⏰");
+            tvSubtitle.setText(appName + " শুধুমাত্র প্যারেন্টের নির্ধারিত সময়ে ব্যবহার করা যাবে।");
+            btnRequestTime.setVisibility(View.GONE);
+        } else if (AppBlockService.REASON_POWER_MENU_BLOCKED.equals(blockReason)) {
             tvTitle.setText("ফোন বন্ধ করা নিষিদ্ধ 🔒");
             tvSubtitle.setText("প্যারেন্টের অনুমতি বা PIN ছাড়া ফোন বন্ধ বা রিস্টার্ট করা যাবে না।");
         } else if (AppBlockService.REASON_NETWORK_TOGGLE_BLOCKED.equals(blockReason)) {
@@ -194,7 +198,7 @@ public class BlockScreenActivity extends AppCompatActivity {
             int wrongCount = prefsHelper.incrementWrongPinCount();
             if (wrongCount >= 3 && prefsHelper.isDeviceLinked()) {
                 prefsHelper.resetWrongPinCount();
-                firebaseHelper.logTamperAudit(prefsHelper.getDeviceId(),
+                if (prefsHelper.isAlertWrongPinEnabled()) firebaseHelper.logTamperAudit(prefsHelper.getDeviceId(),
                         "TAMPER_WRONG_PIN", "শিশুর ফোনে পরপর ৩ বার ভুল PIN দেওয়া হয়েছে!");
             }
             tvPinError.setVisibility(View.VISIBLE);
