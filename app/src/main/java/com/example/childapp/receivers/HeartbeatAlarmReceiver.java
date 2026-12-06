@@ -14,6 +14,7 @@ import android.os.SystemClock;
 
 import androidx.annotation.NonNull;
 
+import com.example.childapp.services.FirebaseCommandService;
 import com.example.childapp.utils.ChildSyncManager;
 import com.example.childapp.utils.PrefsHelper;
 
@@ -79,6 +80,7 @@ public class HeartbeatAlarmReceiver extends BroadcastReceiver {
 
         new Handler(Looper.getMainLooper()).postDelayed(finishSafe, 10_000L);
 
+        FirebaseCommandService.startService(appCtx);
         ChildSyncManager manager = ChildSyncManager.getInstance(appCtx);
         manager.start();
         manager.syncNow(false, finishSafe);
