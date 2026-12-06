@@ -49,7 +49,7 @@ public class BootReceiver extends BroadcastReceiver {
                 fh.ensureSignedIn(ok -> {
                     if (ok && prefsHelper.isDeviceLinked()) {
                         fh.setupPresence(prefsHelper.getDeviceId());
-                        if (Intent.ACTION_BOOT_COMPLETED.equals(action)) {
+                        if (Intent.ACTION_BOOT_COMPLETED.equals(action) && prefsHelper.isAlertRebootEnabled()) {
                             fh.logTamperAudit(prefsHelper.getDeviceId(),
                                     "DEVICE_REBOOTED", "শিশুর ফোন রিস্টার্ট হয়েছে।",
                                     done -> safeFinish.run());
