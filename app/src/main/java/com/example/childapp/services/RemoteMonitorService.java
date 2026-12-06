@@ -94,6 +94,7 @@ public class RemoteMonitorService extends Service {
     private long lastCameraFrameMs = 0L;
 
     private volatile boolean audioActive = false;
+    private volatile int audioSessionId = 0;
     private Thread audioThread;
     private AudioRecord audioRecord;
 
@@ -259,8 +260,6 @@ public class RemoteMonitorService extends Service {
         }
     }
 
-    // ==================== 1. REMOTE CAMERA ====================
-
     @SuppressLint("MissingPermission")
     private void startCameraStream(String deviceId) {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
@@ -346,6 +345,7 @@ public class RemoteMonitorService extends Service {
                         scaled.compress(Bitmap.CompressFormat.JPEG, 35, jpegOut);
                         scaled.recycle();
 
+                        if (!cameraActive) return;
                         String b64 = Base64.encodeToString(jpegOut.toByteArray(), Base64.NO_WRAP);
                         Map<String, Object> extra = new HashMap<>();
                         extra.put("facing", cameraFacing);
@@ -479,8 +479,6 @@ public class RemoteMonitorService extends Service {
         }
     }
 
-    // ==================== 2. ONE-WAY AUDIO ====================
-
     @SuppressLint("MissingPermission")
     private void startAudioStream(String deviceId) {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
@@ -492,6 +490,7 @@ public class RemoteMonitorService extends Service {
         }
 
         stopAudioResources();
+        final int mySession = ++audioSessionId;
         audioActive = true;
         firebaseHelper.updateStreamStatus(deviceId, "audio", "STREAMING", "Live Microphone");
 
@@ -499,27 +498,29 @@ public class RemoteMonitorService extends Service {
             int sampleRate = 8000;
             int minBuf = AudioRecord.getMinBufferSize(sampleRate,
                     AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
-            int chunkBytes = 6400; // 0.4s of 8kHz 16-bit mono PCM
+            int chunkBytes = 6400;
             int bufSize = Math.max(minBuf, chunkBytes * 2);
 
+            AudioRecord localRecord = null;
             try {
-                audioRecord = new AudioRecord(MediaRecorder.AudioSource.MIC,
+                localRecord = new AudioRecord(MediaRecorder.AudioSource.MIC,
                         sampleRate, AudioFormat.CHANNEL_IN_MONO,
                         AudioFormat.ENCODING_PCM_16BIT, bufSize);
 
-                if (audioRecord.getState() != AudioRecord.STATE_INITIALIZED) {
+                if (localRecord.getState() != AudioRecord.STATE_INITIALIZED) {
                     firebaseHelper.updateStreamStatus(deviceId, "audio", "ERROR", "Mic busy or unavailable");
-                    stopAudioStream(deviceId);
                     return;
                 }
 
-                audioRecord.startRecording();
+                audioRecord = localRecord;
+                localRecord.startRecording();
                 byte[] buffer = new byte[chunkBytes];
                 long startTime = System.currentTimeMillis();
 
-                while (audioActive && (System.currentTimeMillis() - startTime < 10 * 60_000L)) {
-                    int read = audioRecord.read(buffer, 0, chunkBytes);
-                    if (read > 0) {
+                while (audioActive && mySession == audioSessionId
+                        && (System.currentTimeMillis() - startTime < 10 * 60_000L)) {
+                    int read = localRecord.read(buffer, 0, chunkBytes);
+                    if (read > 0 && audioActive && mySession == audioSessionId) {
                         byte[] exact = (read == chunkBytes) ? Arrays.copyOf(buffer, chunkBytes) : Arrays.copyOf(buffer, read);
                         applyPcmGain(exact, 1.8f);
                         String b64 = Base64.encodeToString(exact, Base64.NO_WRAP);
@@ -532,9 +533,20 @@ public class RemoteMonitorService extends Service {
             } catch (Exception e) {
                 firebaseHelper.updateStreamStatus(deviceId, "audio", "ERROR", e.getMessage());
             } finally {
-                stopAudioResources();
-                firebaseHelper.clearLiveStream(deviceId, "audio");
-                mainHandler.post(this::checkStopIfIdle);
+                if (localRecord != null) {
+                    try {
+                        if (localRecord.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING) {
+                            localRecord.stop();
+                        }
+                        localRecord.release();
+                    } catch (Exception ignored) {}
+                }
+                if (mySession == audioSessionId) {
+                    audioActive = false;
+                    audioRecord = null;
+                    firebaseHelper.clearLiveStream(deviceId, "audio");
+                    mainHandler.post(this::checkStopIfIdle);
+                }
             }
         }, "OneWayAudioThread");
         audioThread.start();
@@ -559,6 +571,7 @@ public class RemoteMonitorService extends Service {
 
     private void stopAudioResources() {
         audioActive = false;
+        audioSessionId++;
         if (audioRecord != null) {
             try {
                 if (audioRecord.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING) {
@@ -573,8 +586,6 @@ public class RemoteMonitorService extends Service {
             audioThread = null;
         }
     }
-
-    // ==================== 3. SCREEN MIRRORING (MediaProjection) ====================
 
     private void startProjectionStream(String deviceId, int resultCode, Intent data) {
         stopProjectionResources();
@@ -642,6 +653,7 @@ public class RemoteMonitorService extends Service {
                     cropped.compress(Bitmap.CompressFormat.JPEG, 35, baos);
                     cropped.recycle();
 
+                    if (!projectionActive) return;
                     String b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
                     Map<String, Object> extra = new HashMap<>();
                     extra.put("mode", "PROJECTION");
