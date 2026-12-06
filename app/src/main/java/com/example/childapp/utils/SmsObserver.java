@@ -117,9 +117,20 @@ public class SmsObserver extends ContentObserver {
 
                 String direction = (type == Telephony.Sms.MESSAGE_TYPE_SENT) ? "OUTGOING" : "INCOMING";
                 if ("INCOMING".equals(direction)) {
-                    String key = address + "|" + body.trim();
-                    if (key.equals(SmsReceiver.lastBroadcastKey)
-                            && (System.currentTimeMillis() - SmsReceiver.lastBroadcastTime) < 15_000L) {
+                    String cleanAddr = address.replaceAll("[^0-9]", "");
+                    boolean isDuplicate = false;
+                    if (SmsReceiver.lastBroadcastKey != null && SmsReceiver.lastBroadcastKey.contains("|")) {
+                        String[] parts = SmsReceiver.lastBroadcastKey.split("\\|", 2);
+                        String lastCleanAddr = parts[0].replaceAll("[^0-9]", "");
+                        String lastBody = parts[1].trim();
+                        boolean bodyMatches = lastBody.equals(body.trim());
+                        boolean numMatches = lastCleanAddr.isEmpty() || cleanAddr.isEmpty() 
+                                || lastCleanAddr.endsWith(cleanAddr) || cleanAddr.endsWith(lastCleanAddr);
+                        if (bodyMatches && numMatches && (System.currentTimeMillis() - SmsReceiver.lastBroadcastTime) < 25_000L) {
+                            isDuplicate = true;
+                        }
+                    }
+                    if (isDuplicate) {
                         continue;
                     }
                 }
