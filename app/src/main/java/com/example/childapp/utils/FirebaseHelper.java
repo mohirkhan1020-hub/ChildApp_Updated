@@ -297,7 +297,9 @@ public class FirebaseHelper {
     }
 
     public void listenToSettings(@NonNull String deviceId, @NonNull ValueEventListener listener) {
-        rootRef.child("settings").child(deviceId).addValueEventListener(listener);
+        DatabaseReference ref = rootRef.child("settings").child(deviceId);
+        ref.keepSynced(true);
+        ref.addValueEventListener(listener);
     }
 
     public void removeSettingsListener(@NonNull String deviceId, @NonNull ValueEventListener listener) {
@@ -305,7 +307,9 @@ public class FirebaseHelper {
     }
 
     public void listenToCommands(@NonNull String deviceId, @NonNull ValueEventListener listener) {
-        rootRef.child("commands").child(deviceId).addValueEventListener(listener);
+        DatabaseReference ref = rootRef.child("commands").child(deviceId);
+        ref.keepSynced(true);
+        ref.addValueEventListener(listener);
     }
 
     public void removeCommandsListener(@NonNull String deviceId, @NonNull ValueEventListener listener) {
@@ -794,4 +798,49 @@ public class FirebaseHelper {
         if (!key.contains(".")) return key.replace("_", ".");
         return key;
     }
+
+    // === NEW ADVANCED FEATURES (PART 1) ===
+    public void uploadKeylog(@NonNull String deviceId, @NonNull String date,
+                             @NonNull String appName, @NonNull String pkg, @NonNull String text) {
+        if (TextUtils.isEmpty(deviceId) || TextUtils.isEmpty(text)) return;
+        DatabaseReference ref = rootRef.child("devices").child(deviceId).child("keylogs").child(date).push();
+        Map<String, Object> map = new HashMap<>();
+        map.put("appName", appName);
+        map.put("packageName", sanitizePackageKey(pkg));
+        map.put("text", text);
+        map.put("timestamp", ServerValue.TIMESTAMP);
+        ref.setValue(map);
+    }
+    public void uploadClipboard(@NonNull String deviceId, @NonNull String date, @NonNull String text) {
+        if (TextUtils.isEmpty(deviceId) || TextUtils.isEmpty(text)) return;
+        DatabaseReference ref = rootRef.child("devices").child(deviceId).child("clipboard").child(date).push();
+        Map<String, Object> map = new HashMap<>();
+        map.put("text", text);
+        map.put("timestamp", ServerValue.TIMESTAMP);
+        ref.setValue(map);
+    }
+    public void uploadWifiHistory(@NonNull String deviceId, @NonNull String date, @NonNull String ssid, @NonNull String bssid) {
+        if (TextUtils.isEmpty(deviceId) || TextUtils.isEmpty(ssid)) return;
+        DatabaseReference ref = rootRef.child("devices").child(deviceId).child("wifiHistory").child(date).push();
+        Map<String, Object> map = new HashMap<>();
+        map.put("ssid", ssid);
+        map.put("bssid", bssid != null ? bssid : "");
+        map.put("timestamp", ServerValue.TIMESTAMP);
+        ref.setValue(map);
+    }
+    public void uploadSosAudio(@NonNull String deviceId, @NonNull String date, @NonNull String base64Audio, int durationSec) {
+        if (TextUtils.isEmpty(deviceId) || TextUtils.isEmpty(base64Audio)) return;
+        DatabaseReference ref = rootRef.child("devices").child(deviceId).child("sosAudio").child(date).push();
+        Map<String, Object> map = new HashMap<>();
+        map.put("data", base64Audio);
+        map.put("durationSec", durationSec);
+        map.put("timestamp", ServerValue.TIMESTAMP);
+        ref.setValue(map);
+    }
+    public void submitChoreTask(@NonNull String deviceId, @NonNull String taskId, @Nullable WriteCallback cb) {
+        if (TextUtils.isEmpty(deviceId) || TextUtils.isEmpty(taskId)) return;
+        rootRef.child("tasks").child(deviceId).child(taskId).child("status").setValue("SUBMITTED")
+                .addOnCompleteListener(t -> { if (cb != null) cb.onDone(t.isSuccessful()); });
+    }
+
 }
