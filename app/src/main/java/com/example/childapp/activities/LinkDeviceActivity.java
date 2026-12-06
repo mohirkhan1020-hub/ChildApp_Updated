@@ -2,6 +2,8 @@ package com.example.childapp.activities;
 
 import android.content.Intent;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.TextUtils;
 import android.view.View;
 import android.widget.ProgressBar;
@@ -21,6 +23,7 @@ import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
 
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class LinkDeviceActivity extends AppCompatActivity {
 
@@ -33,6 +36,7 @@ public class LinkDeviceActivity extends AppCompatActivity {
 
     private PrefsHelper prefsHelper;
     private FirebaseHelper firebaseHelper;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -53,10 +57,18 @@ public class LinkDeviceActivity extends AppCompatActivity {
         btnLinkDevice = findViewById(R.id.btnLinkDevice);
         progressLinking = findViewById(R.id.progressLinking);
 
-        // Try auto-restoring previous link on same device after update/reinstall
         setLoading(true);
+        final AtomicBoolean restoreDone = new AtomicBoolean(false);
+        Runnable restoreTimeout = () -> {
+            if (restoreDone.compareAndSet(false, true) && !isFinishing() && !isDestroyed()) {
+                setLoading(false);
+            }
+        };
+        mainHandler.postDelayed(restoreTimeout, 5000L);
+
         firebaseHelper.tryRestoreDeviceLink(restoredId -> {
-            if (isFinishing() || isDestroyed()) return;
+            mainHandler.removeCallbacks(restoreTimeout);
+            if (!restoreDone.compareAndSet(false, true) || isFinishing() || isDestroyed()) return;
             setLoading(false);
             if (!TextUtils.isEmpty(restoredId)) {
                 onLinkedSuccess(restoredId);
@@ -136,5 +148,11 @@ public class LinkDeviceActivity extends AppCompatActivity {
         progressLinking.setVisibility(loading ? View.VISIBLE : View.GONE);
         btnLinkDevice.setEnabled(!loading);
         etLinkCode.setEnabled(!loading);
+    }
+
+    @Override
+    protected void onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null);
+        super.onDestroy();
     }
 }
