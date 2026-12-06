@@ -160,7 +160,7 @@ public class ChildSyncManager {
             }
 
             if (LocationTelemetryHelper.hasLocationPermission(appContext)) {
-                LocationTelemetryHelper.fetchCurrentLocation(appContext, (lat, lng, accuracy) -> {
+                LocationTelemetryHelper.fetchCurrentLocation(appContext, forceLocationSave, (lat, lng, accuracy) -> {
                     boolean moved = forceLocationSave || lastSavedLat == 0
                             || LocationTelemetryHelper.distanceMeters(lat, lng, lastSavedLat, lastSavedLng) >= 35f;
                     if (moved) {
