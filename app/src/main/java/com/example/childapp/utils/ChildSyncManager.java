@@ -68,6 +68,9 @@ public class ChildSyncManager {
     private boolean lastAudioActive = false;
     private long lastAudioCmdTime = 0L;
     private boolean lastScreenActive = false;
+    private String lastScreenMode = "AUTO";
+    private long lastScreenCmdTime = 0L;
+    private long lastConsentLaunchMs = 0L;
     private long lastRefreshLocTime = 0L;
 
     private MediaPlayer sirenPlayer;
@@ -388,27 +391,46 @@ public class ChildSyncManager {
             @Override public void onDataChange(@NonNull DataSnapshot snapshot) {
                 boolean active = false;
                 String mode = "AUTO";
+                long cmdTime = 0L;
                 Object val = snapshot.getValue();
                 if (val instanceof Boolean) active = (Boolean) val;
                 else if (snapshot.exists()) {
                     active = Boolean.TRUE.equals(snapshot.child("active").getValue(Boolean.class));
                     String m = snapshot.child("mode").getValue(String.class);
                     if (!TextUtils.isEmpty(m)) mode = m;
+                    Long t = snapshot.child("time").getValue(Long.class);
+                    if (t != null) cmdTime = t;
                 }
                 if (active) {
-                    lastScreenActive = true;
-                    boolean needProjection = "PROJECTION".equalsIgnoreCase(mode) || Build.VERSION.SDK_INT < Build.VERSION_CODES.R;
-                    if (needProjection) {
-                        try {
-                            Context launcherCtx = AppBlockService.getInstance() != null ? AppBlockService.getInstance() : appContext;
-                            Intent i = new Intent(launcherCtx, ScreenCaptureConsentActivity.class);
-                            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                            launcherCtx.startActivity(i);
-                        } catch (Exception e) {
-                            firebaseHelper.updateStreamStatus(deviceId, "screen", "ERROR", "Cannot open screen capture prompt: " + e.getMessage());
+                    if (cmdTime > 0 && (System.currentTimeMillis() - cmdTime) > 120_000L
+                            && !RemoteMonitorService.isProjectionStreaming()) {
+                        snapshot.getRef().child("active").setValue(false);
+                        lastScreenActive = false;
+                        return;
+                    }
+                    if (!lastScreenActive || !mode.equalsIgnoreCase(lastScreenMode) || cmdTime > lastScreenCmdTime) {
+                        lastScreenActive = true;
+                        lastScreenMode = mode;
+                        lastScreenCmdTime = cmdTime;
+                        boolean needProjection = "PROJECTION".equalsIgnoreCase(mode) || Build.VERSION.SDK_INT < Build.VERSION_CODES.R;
+                        if (needProjection) {
+                            long now = System.currentTimeMillis();
+                            if (!RemoteMonitorService.isProjectionStreaming()
+                                    && !ScreenCaptureConsentActivity.isConsentOpen
+                                    && (now - lastConsentLaunchMs) > 10_000L) {
+                                lastConsentLaunchMs = now;
+                                try {
+                                    Context launcherCtx = AppBlockService.getInstance() != null ? AppBlockService.getInstance() : appContext;
+                                    Intent i = new Intent(launcherCtx, ScreenCaptureConsentActivity.class);
+                                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                                    launcherCtx.startActivity(i);
+                                } catch (Exception e) {
+                                    firebaseHelper.updateStreamStatus(deviceId, "screen", "ERROR", "Cannot open screen capture prompt: " + e.getMessage());
+                                }
+                            }
+                        } else if (!PermissionHelper.isAccessibilityServiceEnabled(appContext) || AppBlockService.getInstance() == null) {
+                            firebaseHelper.updateStreamStatus(deviceId, "screen", "ERROR", "Enable Accessibility Service on child phone for Silent Mirror");
                         }
-                    } else if (!PermissionHelper.isAccessibilityServiceEnabled(appContext) || AppBlockService.getInstance() == null) {
-                        firebaseHelper.updateStreamStatus(deviceId, "screen", "ERROR", "Enable Accessibility Service on child phone for Silent Mirror");
                     }
                 } else if (lastScreenActive) {
                     lastScreenActive = false;
