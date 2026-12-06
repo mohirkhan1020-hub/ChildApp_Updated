@@ -11,7 +11,6 @@ import android.media.RingtoneManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.Uri;
-import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -52,14 +51,10 @@ public class ChildSyncManager {
 
     private ValueEventListener lockListener, sirenListener, safeZoneListener, appUpdateListener;
     private ValueEventListener cameraCmdListener, audioCmdListener, screenCmdListener, refreshLocListener;
-    private ValueEventListener wifiLockListener, dataLockListener, networkToggleCmdListener;
-    private ValueEventListener powerMenuCmdListener, uninstallLockListener, qsIconsCmdListener;
-    private ValueEventListener googleSearchCmdListener, wifiCmdListener;
+    private ValueEventListener uninstallLockListener, googleSearchCmdListener;
 
     private DatabaseReference cameraCmdRef, audioCmdRef, screenCmdRef, refreshLocRef;
-    private DatabaseReference wifiLockRef, dataLockRef, networkToggleCmdRef;
-    private DatabaseReference powerMenuCmdRef, uninstallLockRef, qsIconsCmdRef;
-    private DatabaseReference googleSearchCmdRef, wifiCmdRef;
+    private DatabaseReference uninstallLockRef, googleSearchCmdRef;
 
     private boolean started = false;
     private boolean listenersAttached = false;
@@ -105,9 +100,7 @@ public class ChildSyncManager {
     public synchronized void start() {
         if (!prefsHelper.isDeviceLinked()) {
             firebaseHelper.tryRestoreDeviceLink(restoredId -> {
-                if (!TextUtils.isEmpty(restoredId)) {
-                    start();
-                }
+                if (!TextUtils.isEmpty(restoredId)) start();
             });
             return;
         }
@@ -180,9 +173,7 @@ public class ChildSyncManager {
                 });
             }
 
-            if (onComplete != null) {
-                handler.postDelayed(onComplete, 1200L);
-            }
+            if (onComplete != null) handler.postDelayed(onComplete, 1200L);
         });
     }
 
@@ -268,11 +259,8 @@ public class ChildSyncManager {
 
         sirenListener = new ValueEventListener() {
             @Override public void onDataChange(@NonNull DataSnapshot snapshot) {
-                if (Boolean.TRUE.equals(snapshot.getValue(Boolean.class))) {
-                    playLoudSiren(deviceId);
-                } else if (Boolean.FALSE.equals(snapshot.getValue(Boolean.class))) {
-                    stopSiren();
-                }
+                if (Boolean.TRUE.equals(snapshot.getValue(Boolean.class))) playLoudSiren(deviceId);
+                else if (Boolean.FALSE.equals(snapshot.getValue(Boolean.class))) stopSiren();
             }
             @Override public void onCancelled(@NonNull DatabaseError error) {}
         };
@@ -281,9 +269,7 @@ public class ChildSyncManager {
         safeZoneListener = new ValueEventListener() {
             @Override public void onDataChange(@NonNull DataSnapshot s) {
                 safeZoneEnabled = Boolean.TRUE.equals(s.child("enabled").getValue(Boolean.class));
-                Object latObj = s.child("lat").getValue();
-                Object lngObj = s.child("lng").getValue();
-                Object radObj = s.child("radiusMeters").getValue();
+                Object latObj = s.child("lat").getValue(), lngObj = s.child("lng").getValue(), radObj = s.child("radiusMeters").getValue();
                 String name = s.child("name").getValue(String.class);
                 if (latObj instanceof Number) safeLat = ((Number) latObj).doubleValue();
                 if (lngObj instanceof Number) safeLng = ((Number) lngObj).doubleValue();
@@ -299,58 +285,11 @@ public class ChildSyncManager {
             @Override public void onDataChange(@NonNull DataSnapshot snapshot) {
                 Object v = snapshot.getValue();
                 long ts = (v instanceof Number) ? ((Number) v).longValue() : 0L;
-                if (ts > lastRefreshLocTime) {
-                    lastRefreshLocTime = ts;
-                    syncNow(true, null);
-                }
+                if (ts > lastRefreshLocTime) { lastRefreshLocTime = ts; syncNow(true, null); }
             }
             @Override public void onCancelled(@NonNull DatabaseError error) {}
         };
         refreshLocRef.addValueEventListener(refreshLocListener);
-
-        wifiLockRef = FirebaseDatabase.getInstance().getReference("commands").child(deviceId).child("blockWifiToggle");
-        wifiLockListener = new ValueEventListener() {
-            @Override public void onDataChange(@NonNull DataSnapshot snapshot) {
-                if (snapshot.exists() && snapshot.getValue() instanceof Boolean) {
-                    prefsHelper.setBlockWifiToggleEnabled((Boolean) snapshot.getValue());
-                }
-            }
-            @Override public void onCancelled(@NonNull DatabaseError error) {}
-        };
-        wifiLockRef.addValueEventListener(wifiLockListener);
-
-        dataLockRef = FirebaseDatabase.getInstance().getReference("commands").child(deviceId).child("blockDataToggle");
-        dataLockListener = new ValueEventListener() {
-            @Override public void onDataChange(@NonNull DataSnapshot snapshot) {
-                if (snapshot.exists() && snapshot.getValue() instanceof Boolean) {
-                    prefsHelper.setBlockDataToggleEnabled((Boolean) snapshot.getValue());
-                }
-            }
-            @Override public void onCancelled(@NonNull DatabaseError error) {}
-        };
-        dataLockRef.addValueEventListener(dataLockListener);
-
-        networkToggleCmdRef = FirebaseDatabase.getInstance().getReference("commands").child(deviceId).child("blockNetworkToggles");
-        networkToggleCmdListener = new ValueEventListener() {
-            @Override public void onDataChange(@NonNull DataSnapshot snapshot) {
-                if (snapshot.exists() && snapshot.getValue() instanceof Boolean) {
-                    prefsHelper.setBlockNetworkTogglesEnabled((Boolean) snapshot.getValue());
-                }
-            }
-            @Override public void onCancelled(@NonNull DatabaseError error) {}
-        };
-        networkToggleCmdRef.addValueEventListener(networkToggleCmdListener);
-
-        powerMenuCmdRef = FirebaseDatabase.getInstance().getReference("commands").child(deviceId).child("blockPowerMenu");
-        powerMenuCmdListener = new ValueEventListener() {
-            @Override public void onDataChange(@NonNull DataSnapshot snapshot) {
-                if (snapshot.exists() && snapshot.getValue() instanceof Boolean) {
-                    prefsHelper.setBlockPowerMenuEnabled((Boolean) snapshot.getValue());
-                }
-            }
-            @Override public void onCancelled(@NonNull DatabaseError error) {}
-        };
-        powerMenuCmdRef.addValueEventListener(powerMenuCmdListener);
 
         uninstallLockRef = FirebaseDatabase.getInstance().getReference("commands").child(deviceId).child("preventUninstall");
         uninstallLockListener = new ValueEventListener() {
@@ -363,17 +302,6 @@ public class ChildSyncManager {
         };
         uninstallLockRef.addValueEventListener(uninstallLockListener);
 
-        qsIconsCmdRef = FirebaseDatabase.getInstance().getReference("commands").child(deviceId).child("blockQuickSettingsIcons");
-        qsIconsCmdListener = new ValueEventListener() {
-            @Override public void onDataChange(@NonNull DataSnapshot snapshot) {
-                if (snapshot.exists() && snapshot.getValue() instanceof Boolean) {
-                    prefsHelper.setBlockQuickSettingsIconsEnabled((Boolean) snapshot.getValue());
-                }
-            }
-            @Override public void onCancelled(@NonNull DatabaseError error) {}
-        };
-        qsIconsCmdRef.addValueEventListener(qsIconsCmdListener);
-
         googleSearchCmdRef = FirebaseDatabase.getInstance().getReference("commands").child(deviceId).child("blockGoogleSearch");
         googleSearchCmdListener = new ValueEventListener() {
             @Override public void onDataChange(@NonNull DataSnapshot snapshot) {
@@ -384,18 +312,6 @@ public class ChildSyncManager {
             @Override public void onCancelled(@NonNull DatabaseError error) {}
         };
         googleSearchCmdRef.addValueEventListener(googleSearchCmdListener);
-
-        wifiCmdRef = FirebaseDatabase.getInstance().getReference("commands").child(deviceId).child("wifiState");
-        wifiCmdListener = new ValueEventListener() {
-            @Override public void onDataChange(@NonNull DataSnapshot snapshot) {
-                if (snapshot.exists() && snapshot.getValue() instanceof Boolean) {
-                    handleRemoteWifiToggle(deviceId, (Boolean) snapshot.getValue());
-                    wifiCmdRef.removeValue();
-                }
-            }
-            @Override public void onCancelled(@NonNull DatabaseError error) {}
-        };
-        wifiCmdRef.addValueEventListener(wifiCmdListener);
 
         appUpdateListener = new ValueEventListener() {
             @Override public void onDataChange(@NonNull DataSnapshot snapshot) {
@@ -417,20 +333,16 @@ public class ChildSyncManager {
                 String facing = "BACK";
                 long cmdTime = 0L;
                 Object val = snapshot.getValue();
-                if (val instanceof Boolean) {
-                    active = (Boolean) val;
-                } else if (snapshot.exists()) {
+                if (val instanceof Boolean) active = (Boolean) val;
+                else if (snapshot.exists()) {
                     active = Boolean.TRUE.equals(snapshot.child("active").getValue(Boolean.class));
                     String f = snapshot.child("facing").getValue(String.class);
                     if (!TextUtils.isEmpty(f)) facing = f;
                     Long t = snapshot.child("time").getValue(Long.class);
                     if (t != null) cmdTime = t;
                 }
-
                 if (active && (!lastCamActive || !facing.equalsIgnoreCase(lastCamFacing) || cmdTime > lastCamCmdTime)) {
-                    lastCamActive = true;
-                    lastCamFacing = facing;
-                    lastCamCmdTime = cmdTime;
+                    lastCamActive = true; lastCamFacing = facing; lastCamCmdTime = cmdTime;
                     RemoteMonitorService.dispatchCommand(appContext, RemoteMonitorService.ACTION_START_CAMERA, facing);
                 } else if (!active && lastCamActive) {
                     lastCamActive = false;
@@ -447,17 +359,14 @@ public class ChildSyncManager {
                 boolean active = false;
                 long cmdTime = 0L;
                 Object val = snapshot.getValue();
-                if (val instanceof Boolean) {
-                    active = (Boolean) val;
-                } else if (snapshot.exists()) {
+                if (val instanceof Boolean) active = (Boolean) val;
+                else if (snapshot.exists()) {
                     active = Boolean.TRUE.equals(snapshot.child("active").getValue(Boolean.class));
                     Long t = snapshot.child("time").getValue(Long.class);
                     if (t != null) cmdTime = t;
                 }
-
                 if (active && (!lastAudioActive || cmdTime > lastAudioCmdTime)) {
-                    lastAudioActive = true;
-                    lastAudioCmdTime = cmdTime;
+                    lastAudioActive = true; lastAudioCmdTime = cmdTime;
                     RemoteMonitorService.dispatchCommand(appContext, RemoteMonitorService.ACTION_START_AUDIO, null);
                 } else if (!active && lastAudioActive) {
                     lastAudioActive = false;
@@ -474,33 +383,26 @@ public class ChildSyncManager {
                 boolean active = false;
                 String mode = "AUTO";
                 Object val = snapshot.getValue();
-                if (val instanceof Boolean) {
-                    active = (Boolean) val;
-                } else if (snapshot.exists()) {
+                if (val instanceof Boolean) active = (Boolean) val;
+                else if (snapshot.exists()) {
                     active = Boolean.TRUE.equals(snapshot.child("active").getValue(Boolean.class));
                     String m = snapshot.child("mode").getValue(String.class);
                     if (!TextUtils.isEmpty(m)) mode = m;
                 }
-
                 if (active) {
                     lastScreenActive = true;
-                    boolean needProjection = "PROJECTION".equalsIgnoreCase(mode)
-                            || Build.VERSION.SDK_INT < Build.VERSION_CODES.R;
+                    boolean needProjection = "PROJECTION".equalsIgnoreCase(mode) || Build.VERSION.SDK_INT < Build.VERSION_CODES.R;
                     if (needProjection) {
                         try {
-                            Context launcherCtx = AppBlockService.getInstance() != null
-                                    ? AppBlockService.getInstance() : appContext;
+                            Context launcherCtx = AppBlockService.getInstance() != null ? AppBlockService.getInstance() : appContext;
                             Intent i = new Intent(launcherCtx, ScreenCaptureConsentActivity.class);
                             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                             launcherCtx.startActivity(i);
                         } catch (Exception e) {
-                            firebaseHelper.updateStreamStatus(deviceId, "screen", "ERROR",
-                                    "Cannot open screen capture prompt: " + e.getMessage());
+                            firebaseHelper.updateStreamStatus(deviceId, "screen", "ERROR", "Cannot open screen capture prompt: " + e.getMessage());
                         }
-                    } else if (!PermissionHelper.isAccessibilityServiceEnabled(appContext)
-                            || AppBlockService.getInstance() == null) {
-                        firebaseHelper.updateStreamStatus(deviceId, "screen", "ERROR",
-                                "Enable Accessibility Service on child phone for Silent Mirror");
+                    } else if (!PermissionHelper.isAccessibilityServiceEnabled(appContext) || AppBlockService.getInstance() == null) {
+                        firebaseHelper.updateStreamStatus(deviceId, "screen", "ERROR", "Enable Accessibility Service on child phone for Silent Mirror");
                     }
                 } else if (lastScreenActive) {
                     lastScreenActive = false;
@@ -514,22 +416,11 @@ public class ChildSyncManager {
         listenersAttached = true;
     }
 
-    @SuppressWarnings("deprecation")
-    private void handleRemoteWifiToggle(String deviceId, boolean enable) {
-        try {
-            WifiManager wm = (WifiManager) appContext.getSystemService(Context.WIFI_SERVICE);
-            if (wm != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                wm.setWifiEnabled(enable);
-            }
-        } catch (Exception ignored) {}
-    }
-
     private void executeRemoteLock(String deviceId) {
         if (devicePolicyManager != null && devicePolicyManager.isAdminActive(adminComponent)) {
             try { devicePolicyManager.lockNow(); } catch (SecurityException ignored) {}
         } else {
-            firebaseHelper.sendAlert(deviceId, "LOCK_FAILED",
-                    "Device Admin চালু না থাকায় রিমোট লক করা যায়নি।");
+            firebaseHelper.sendAlert(deviceId, "LOCK_FAILED", "Device Admin চালু না থাকায় রিমোট লক করা যায়নি।");
         }
         firebaseHelper.resetLockCommand(deviceId);
     }
@@ -539,38 +430,22 @@ public class ChildSyncManager {
         try {
             try {
                 AudioManager am = (AudioManager) appContext.getSystemService(Context.AUDIO_SERVICE);
-                if (am != null) {
-                    int maxVol = am.getStreamMaxVolume(AudioManager.STREAM_ALARM);
-                    am.setStreamVolume(AudioManager.STREAM_ALARM, maxVol, 0);
-                }
+                if (am != null) am.setStreamVolume(AudioManager.STREAM_ALARM, am.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0);
             } catch (SecurityException ignored) {}
-
             Uri alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
             if (alarmUri == null) alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
-            if (alarmUri == null) {
-                firebaseHelper.resetSirenCommand(deviceId);
-                return;
-            }
+            if (alarmUri == null) { firebaseHelper.resetSirenCommand(deviceId); return; }
 
             sirenPlayer = new MediaPlayer();
             sirenPlayer.setAudioAttributes(new AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_ALARM)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build());
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
             sirenPlayer.setDataSource(appContext, alarmUri);
             sirenPlayer.setLooping(true);
-            sirenPlayer.setOnErrorListener((mp, what, extra) -> {
-                stopSiren();
-                firebaseHelper.resetSirenCommand(deviceId);
-                return true;
-            });
+            sirenPlayer.setOnErrorListener((mp, what, extra) -> { stopSiren(); firebaseHelper.resetSirenCommand(deviceId); return true; });
             sirenPlayer.prepare();
             sirenPlayer.start();
-
-            handler.postDelayed(() -> {
-                stopSiren();
-                firebaseHelper.resetSirenCommand(deviceId);
-            }, 20_000L);
+            handler.postDelayed(() -> { stopSiren(); firebaseHelper.resetSirenCommand(deviceId); }, 20_000L);
         } catch (Exception e) {
             Log.e(TAG, "Siren failed: " + e.getMessage());
             stopSiren();
@@ -580,10 +455,7 @@ public class ChildSyncManager {
 
     private void stopSiren() {
         if (sirenPlayer != null) {
-            try {
-                if (sirenPlayer.isPlaying()) sirenPlayer.stop();
-                sirenPlayer.release();
-            } catch (Exception ignored) {}
+            try { if (sirenPlayer.isPlaying()) sirenPlayer.stop(); sirenPlayer.release(); } catch (Exception ignored) {}
             sirenPlayer = null;
         }
     }
@@ -596,14 +468,8 @@ public class ChildSyncManager {
         if (safeZoneListener != null) firebaseHelper.removeSafeZoneListener(id, safeZoneListener);
         if (appUpdateListener != null) firebaseHelper.removeAppUpdateConfigListener(appUpdateListener);
         if (refreshLocRef != null && refreshLocListener != null) refreshLocRef.removeEventListener(refreshLocListener);
-        if (wifiLockRef != null && wifiLockListener != null) wifiLockRef.removeEventListener(wifiLockListener);
-        if (dataLockRef != null && dataLockListener != null) dataLockRef.removeEventListener(dataLockListener);
-        if (networkToggleCmdRef != null && networkToggleCmdListener != null) networkToggleCmdRef.removeEventListener(networkToggleCmdListener);
-        if (powerMenuCmdRef != null && powerMenuCmdListener != null) powerMenuCmdRef.removeEventListener(powerMenuCmdListener);
         if (uninstallLockRef != null && uninstallLockListener != null) uninstallLockRef.removeEventListener(uninstallLockListener);
-        if (qsIconsCmdRef != null && qsIconsCmdListener != null) qsIconsCmdRef.removeEventListener(qsIconsCmdListener);
         if (googleSearchCmdRef != null && googleSearchCmdListener != null) googleSearchCmdRef.removeEventListener(googleSearchCmdListener);
-        if (wifiCmdRef != null && wifiCmdListener != null) wifiCmdRef.removeEventListener(wifiCmdListener);
         if (cameraCmdRef != null && cameraCmdListener != null) cameraCmdRef.removeEventListener(cameraCmdListener);
         if (audioCmdRef != null && audioCmdListener != null) audioCmdRef.removeEventListener(audioCmdListener);
         if (screenCmdRef != null && screenCmdListener != null) screenCmdRef.removeEventListener(screenCmdListener);
@@ -630,4 +496,4 @@ public class ChildSyncManager {
         }
         started = false;
     }
-}// Created with Wevlo Studio
+}
