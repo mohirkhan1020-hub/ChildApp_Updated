@@ -45,7 +45,7 @@ public class ScreenCaptureConsentActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        if (isConsentOpen || RemoteMonitorService.isProjectionStreaming()) {
+        if (isConsentOpen) {
             finish();
             return;
         }
