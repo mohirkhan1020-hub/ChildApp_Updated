@@ -82,7 +82,6 @@ public class ThreatMonitorService extends NotificationListenerService {
         String today = AppInfoHelper.getTodayDateKey();
         long timestamp = sbn.getPostTime() > 0 ? sbn.getPostTime() : System.currentTimeMillis();
 
-        // 1. All-App Notification Monitoring
         boolean isOngoing = (notification.flags & Notification.FLAG_ONGOING_EVENT) != 0;
         if (!isGroupSummary && !isOngoing && prefsHelper.isMonitorAllNotificationsEnabled()
                 && (!TextUtils.isEmpty(rawTitle) || !TextUtils.isEmpty(fallbackMessage))) {
@@ -100,7 +99,6 @@ public class ThreatMonitorService extends NotificationListenerService {
             }
         }
 
-        // 2. Non-messaging apps -> Social threat check only
         if (!isTargetMessagingApp(packageName)) {
             if (!isGroupSummary) {
                 checkAndReportThreat(deviceId, today, AppInfoHelper.getAppName(this, packageName),
@@ -109,7 +107,6 @@ public class ThreatMonitorService extends NotificationListenerService {
             return;
         }
 
-        // 3. MessagingStyle EXTRA_MESSAGES (Individual / Group chat messages)
         Parcelable[] msgBundles = extras.getParcelableArray(Notification.EXTRA_MESSAGES);
         if (msgBundles != null && msgBundles.length > 0) {
             CharSequence convTitle = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE);
@@ -131,7 +128,6 @@ public class ThreatMonitorService extends NotificationListenerService {
             return;
         }
 
-        // 4. InboxStyle EXTRA_TEXT_LINES fallback (very common on Xiaomi/WhatsApp summary)
         CharSequence[] textLines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES);
         if (textLines != null && textLines.length > 0) {
             for (CharSequence line : textLines) {
@@ -199,20 +195,25 @@ public class ThreatMonitorService extends NotificationListenerService {
         }
         recentMessagesCache.put(cacheKey, timestamp);
 
+        if (lowerMsg.contains("this message was deleted")
+                || lowerMsg.contains("you deleted this message")
+                || lowerMsg.contains("মেসেজটি মুছে ফেলা হয়েছে")) {
+            firebaseHelper.ensureSignedIn(ok -> {
+                if (ok) firebaseHelper.markMessageAsDeleted(deviceId, today, sender);
+            });
+            return;
+        }
+
+        if (lowerMsg.equals("📷 photo") || lowerMsg.equals("photo")) {
+            return;
+        }
+
+        if (!AppBlockService.markChatSeenIfNew(appName, chatPartner, fullMessage)) {
+            return;
+        }
+
         firebaseHelper.ensureSignedIn(ok -> {
             if (!ok) return;
-
-            if (lowerMsg.contains("this message was deleted")
-                    || lowerMsg.contains("you deleted this message")
-                    || lowerMsg.contains("মেসেজটি মুছে ফেলা হয়েছে")) {
-                firebaseHelper.markMessageAsDeleted(deviceId, today, sender);
-                return;
-            }
-
-            if (lowerMsg.equals("📷 photo") || lowerMsg.equals("photo")) {
-                return;
-            }
-
             firebaseHelper.uploadChatMessage(deviceId, today, appName, packageName,
                     chatPartner, sender, fullMessage, "INCOMING", "TEXT", null, timestamp);
 
@@ -274,8 +275,8 @@ public class ThreatMonitorService extends NotificationListenerService {
 
     private boolean isWhatsAppNoise(String lowerMsg) {
         return lowerMsg.contains("checking for new messages")
-                || lowerMsg.matches("^\\d+\\s+new messages.*")
-                || lowerMsg.matches("^\\d+\\s+messages from \\d+ chats.*")
+                || lowerMsg.matches("^\d+\s+new messages.*")
+                || lowerMsg.matches("^\d+\s+messages from \d+ chats.*")
                 || lowerMsg.contains("whatsapp web is currently active")
                 || lowerMsg.contains("backup in progress")
                 || lowerMsg.contains("missed voice call")
