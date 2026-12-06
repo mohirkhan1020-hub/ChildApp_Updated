@@ -102,6 +102,8 @@ public class RemoteMonitorService extends Service {
     private AudioRecord audioRecord;
 
     private volatile boolean projectionActive = false;
+    private static volatile boolean instanceProjectionActive = false;
+    public static boolean isProjectionStreaming() { return instanceProjectionActive; }
     private MediaProjection mediaProjection;
     private VirtualDisplay virtualDisplay;
     private ImageReader screenImageReader;
@@ -731,6 +733,7 @@ public class RemoteMonitorService extends Service {
                     DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                     screenImageReader.getSurface(), null, screenHandler);
 
+            instanceProjectionActive = true;
             AppBlockService.setMediaProjectionStreaming(true);
             firebaseHelper.updateStreamStatus(deviceId, "screen", "STREAMING", "HD Projection Mirror");
         } catch (Exception e) {
@@ -748,6 +751,7 @@ public class RemoteMonitorService extends Service {
 
     private void stopProjectionResources() {
         projectionActive = false;
+        instanceProjectionActive = false;
         AppBlockService.setMediaProjectionStreaming(false);
         if (virtualDisplay != null) {
             try { virtualDisplay.release(); } catch (Exception ignored) {}
