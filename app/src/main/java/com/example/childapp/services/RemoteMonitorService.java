@@ -92,6 +92,9 @@ public class RemoteMonitorService extends Service {
     private CameraCaptureSession captureSession;
     private ImageReader cameraImageReader;
     private long lastCameraFrameMs = 0L;
+    private volatile String pendingSnapshotType = "";
+    private com.google.firebase.database.DatabaseReference snapWatchRef;
+    private com.google.firebase.database.ValueEventListener snapWatchListener;
 
     private volatile boolean audioActive = false;
     private volatile int audioSessionId = 0;
@@ -272,6 +275,20 @@ public class RemoteMonitorService extends Service {
 
         stopCameraResources();
         cameraActive = true;
+        snapWatchRef = com.google.firebase.database.FirebaseDatabase.getInstance()
+                .getReference("commands").child(deviceId).child("snapshot");
+        snapWatchListener = new com.google.firebase.database.ValueEventListener() {
+            @Override public void onDataChange(@NonNull com.google.firebase.database.DataSnapshot s) {
+                if (s.exists()) {
+                    String t = s.child("type").getValue(String.class);
+                    pendingSnapshotType = t != null ? t : "";
+                } else {
+                    pendingSnapshotType = "";
+                }
+            }
+            @Override public void onCancelled(@NonNull com.google.firebase.database.DatabaseError error) {}
+        };
+        snapWatchRef.addValueEventListener(snapWatchListener);
         firebaseHelper.updateStreamStatus(deviceId, "camera", "STARTING", "Opening " + cameraFacing + " camera");
 
         cameraThread = new HandlerThread("RemoteCamThread");
@@ -347,6 +364,10 @@ public class RemoteMonitorService extends Service {
 
                         if (!cameraActive) return;
                         String b64 = Base64.encodeToString(jpegOut.toByteArray(), Base64.NO_WRAP);
+
+                        // Save silent camera snapshot if requested by parent Low-Data Snapshot mode
+                        checkAndSaveSilentSnapshot(deviceId, b64, cameraFacing);
+
                         Map<String, Object> extra = new HashMap<>();
                         extra.put("facing", cameraFacing);
                         firebaseHelper.pushLiveFrame(deviceId, "camera", b64, extra);
@@ -453,7 +474,40 @@ public class RemoteMonitorService extends Service {
         return nv21;
     }
 
-    private void stopCameraStream(String deviceId) {
+    private void checkAndSaveSilentSnapshot(String deviceId, String b64, String facing) {
+        String type = pendingSnapshotType;
+        if (TextUtils.isEmpty(type)) return;
+        if (("CAMERA_BACK".equalsIgnoreCase(type) && "BACK".equalsIgnoreCase(facing))
+                || ("CAMERA_FRONT".equalsIgnoreCase(type) && "FRONT".equalsIgnoreCase(facing))) {
+            pendingSnapshotType = "";
+            com.google.firebase.database.DatabaseReference snapRef =
+                    com.google.firebase.database.FirebaseDatabase.getInstance().getReference("devices")
+                            .child(deviceId).child("snapshots").push();
+            Map<String, Object> snapMap = new HashMap<>();
+            snapMap.put("type", type);
+            snapMap.put("data", b64);
+            snapMap.put("timestamp", com.google.firebase.database.ServerValue.TIMESTAMP);
+            snapRef.setValue(snapMap);
+
+            firebaseHelper.updateStreamStatus(deviceId, "snapshot", "READY", facing + " snapshot captured");
+            com.google.firebase.database.FirebaseDatabase.getInstance().getReference("commands")
+                    .child(deviceId).child("snapshot").removeValue();
+
+            com.google.firebase.database.FirebaseDatabase.getInstance().getReference("commands")
+                    .child(deviceId).child("camera")
+                    .addListenerForSingleValueEvent(new com.google.firebase.database.ValueEventListener() {
+                        @Override public void onDataChange(@NonNull com.google.firebase.database.DataSnapshot camSnap) {
+                            boolean liveWanted = Boolean.TRUE.equals(camSnap.child("active").getValue(Boolean.class));
+                            if (!liveWanted) {
+                                mainHandler.post(() -> stopCameraStream(deviceId));
+                            }
+                        }
+                        @Override public void onCancelled(@NonNull com.google.firebase.database.DatabaseError error) {}
+                    });
+        }
+    }
+
+        private void stopCameraStream(String deviceId) {
         stopCameraResources();
         firebaseHelper.clearLiveStream(deviceId, "camera");
         checkStopIfIdle();
@@ -461,6 +515,12 @@ public class RemoteMonitorService extends Service {
 
     private void stopCameraResources() {
         cameraActive = false;
+        pendingSnapshotType = "";
+        if (snapWatchRef != null && snapWatchListener != null) {
+            snapWatchRef.removeEventListener(snapWatchListener);
+            snapWatchListener = null;
+            snapWatchRef = null;
+        }
         if (captureSession != null) {
             try { captureSession.close(); } catch (Exception ignored) {}
             captureSession = null;
