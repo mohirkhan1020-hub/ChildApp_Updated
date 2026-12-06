@@ -3,6 +3,8 @@ package com.example.childapp.receivers;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Handler;
+import android.os.Looper;
 import android.database.Cursor;
 import android.net.Uri;
 import android.provider.ContactsContract;
@@ -63,16 +65,24 @@ public class SmsReceiver extends BroadcastReceiver {
         final String finalSender = sender;
 
         final PendingResult pendingResult = goAsync();
+        final java.util.concurrent.atomic.AtomicBoolean finished = new java.util.concurrent.atomic.AtomicBoolean(false);
+        Runnable safeFinish = () -> {
+            if (finished.compareAndSet(false, true)) {
+                pendingResult.finish();
+            }
+        };
+        new Handler(Looper.getMainLooper()).postDelayed(safeFinish, 8000L);
+
         FirebaseHelper firebaseHelper = new FirebaseHelper(context);
         firebaseHelper.ensureSignedIn(ok -> {
             if (!ok) {
-                pendingResult.finish();
+                safeFinish.run();
                 return;
             }
 
             checkThreatKeywords(prefsHelper, firebaseHelper, deviceId, today, contactName, body, finalTime);
             firebaseHelper.uploadSmsLog(deviceId, today, finalSender, contactName, body, "INCOMING", finalTime,
-                    success -> pendingResult.finish());
+                    success -> safeFinish.run());
         });
     }
 
