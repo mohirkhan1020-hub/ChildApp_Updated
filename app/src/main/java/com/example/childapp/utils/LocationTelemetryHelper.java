@@ -22,7 +22,6 @@ import androidx.core.content.ContextCompat;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 public class LocationTelemetryHelper {
 
@@ -82,8 +81,12 @@ public class LocationTelemetryHelper {
                 == PackageManager.PERMISSION_GRANTED;
     }
 
-    @SuppressLint("MissingPermission")
     public static void fetchCurrentLocation(@NonNull Context context, @NonNull LocationCallback callback) {
+        fetchCurrentLocation(context, false, callback);
+    }
+
+    @SuppressLint("MissingPermission")
+    public static void fetchCurrentLocation(@NonNull Context context, boolean forceFresh, @NonNull LocationCallback callback) {
         if (!hasLocationPermission(context)) return;
 
         LocationManager lm = (LocationManager) context.getSystemService(Context.LOCATION_SERVICE);
@@ -93,8 +96,8 @@ public class LocationTelemetryHelper {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             providers.add(LocationManager.FUSED_PROVIDER);
         }
-        providers.add(LocationManager.NETWORK_PROVIDER);
         providers.add(LocationManager.GPS_PROVIDER);
+        providers.add(LocationManager.NETWORK_PROVIDER);
 
         Location best = null;
         for (String p : providers) {
@@ -108,31 +111,39 @@ public class LocationTelemetryHelper {
             } catch (Exception ignored) {}
         }
 
-        // Deliver last known location immediately so parent map never stalls on "Waiting..."
         if (best != null) {
             callback.onLocationReady(best.getLatitude(), best.getLongitude(), best.getAccuracy());
-            if ((System.currentTimeMillis() - best.getTime()) < 60_000L) {
+            if (!forceFresh && (System.currentTimeMillis() - best.getTime()) < 60_000L && best.getAccuracy() <= 50f) {
                 return;
             }
         }
 
-        // Request fresh location from all active providers (preferring fast indoor Network/Fused first)
-        final AtomicBoolean freshDelivered = new AtomicBoolean(false);
+        final float[] bestAccDelivered = { Float.MAX_VALUE };
+        final long[] bestTimeDelivered = { 0L };
+
         for (String p : providers) {
             try {
                 if (!lm.getAllProviders().contains(p) || !lm.isProviderEnabled(p)) continue;
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     lm.getCurrentLocation(p, null, context.getMainExecutor(), loc -> {
-                        if (loc != null && freshDelivered.compareAndSet(false, true)) {
-                            callback.onLocationReady(loc.getLatitude(), loc.getLongitude(), loc.getAccuracy());
+                        if (loc != null) {
+                            float acc = loc.hasAccuracy() ? loc.getAccuracy() : 999f;
+                            if (bestTimeDelivered[0] == 0L || acc < bestAccDelivered[0]) {
+                                bestAccDelivered[0] = acc;
+                                bestTimeDelivered[0] = System.currentTimeMillis();
+                                callback.onLocationReady(loc.getLatitude(), loc.getLongitude(), acc);
+                            }
                         }
                     });
                 } else {
                     lm.requestSingleUpdate(p, new LocationListener() {
                         @Override public void onLocationChanged(@NonNull Location loc) {
-                            if (freshDelivered.compareAndSet(false, true)) {
-                                callback.onLocationReady(loc.getLatitude(), loc.getLongitude(), loc.getAccuracy());
+                            float acc = loc.hasAccuracy() ? loc.getAccuracy() : 999f;
+                            if (bestTimeDelivered[0] == 0L || acc < bestAccDelivered[0]) {
+                                bestAccDelivered[0] = acc;
+                                bestTimeDelivered[0] = System.currentTimeMillis();
+                                callback.onLocationReady(loc.getLatitude(), loc.getLongitude(), acc);
                             }
                         }
                         @Override public void onStatusChanged(String pr, int s, Bundle e) {}
