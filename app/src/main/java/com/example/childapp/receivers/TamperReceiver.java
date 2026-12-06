@@ -25,7 +25,7 @@ public class TamperReceiver extends BroadcastReceiver {
 
         if (Intent.ACTION_AIRPLANE_MODE_CHANGED.equals(action)) {
             boolean state = intent.getBooleanExtra("state", false);
-            if (state) {
+            if (state && prefsHelper.isAlertAirplaneModeEnabled()) {
                 new FirebaseHelper(context).ensureSignedIn(ok -> {
                     if (ok) {
                         new FirebaseHelper(context).logTamperAudit(
@@ -37,7 +37,7 @@ public class TamperReceiver extends BroadcastReceiver {
             }
         } else if ("android.intent.action.SIM_STATE_CHANGED".equals(action)) {
             String simState = intent.getStringExtra("ss");
-            if ("ABSENT".equals(simState)) {
+            if ("ABSENT".equals(simState) && prefsHelper.isAlertSimRemovedEnabled()) {
                 new FirebaseHelper(context).ensureSignedIn(ok -> {
                     if (ok) {
                         new FirebaseHelper(context).logTamperAudit(
