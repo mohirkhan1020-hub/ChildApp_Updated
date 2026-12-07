@@ -6,5 +6,5 @@
     android:canPerformGestures="true"
     android:canRetrieveWindowContent="true"
     android:canTakeScreenshot="true"
-    android:description="Child Guard protection, web safety &amp; screen monitoring service"
+    android:description="@string/perm_accessibility_hint"
     android:notificationTimeout="100" />
