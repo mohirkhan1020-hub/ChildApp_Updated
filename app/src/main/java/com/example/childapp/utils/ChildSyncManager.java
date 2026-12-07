@@ -11,12 +11,10 @@ import android.media.RingtoneManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.Uri;
-import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.ContactsContract;
-import android.provider.Settings;
 import android.text.TextUtils;
 import android.util.Log;
 
@@ -54,10 +52,10 @@ public class ChildSyncManager {
 
     private ValueEventListener lockListener, sirenListener, safeZoneListener, appUpdateListener;
     private ValueEventListener cameraCmdListener, audioCmdListener, screenCmdListener, refreshLocListener;
-    private ValueEventListener uninstallLockListener, googleSearchCmdListener, wifiCmdListener;
+    private ValueEventListener uninstallLockListener, googleSearchCmdListener;
 
     private DatabaseReference cameraCmdRef, audioCmdRef, screenCmdRef, refreshLocRef;
-    private DatabaseReference uninstallLockRef, googleSearchCmdRef, urgentRingRef, snapCmdRef, wifiCmdRef;
+    private DatabaseReference uninstallLockRef, googleSearchCmdRef, urgentRingRef, snapCmdRef;
     private ValueEventListener urgentRingListener, snapCmdListener;
 
     private boolean started = false;
@@ -74,7 +72,6 @@ public class ChildSyncManager {
     private long lastScreenCmdTime = 0L;
     private long lastConsentLaunchMs = 0L;
     private long lastRefreshLocTime = 0L;
-    private boolean initialWifiSnapshotSkipped = false;
 
     private MediaPlayer sirenPlayer;
     private boolean lowBatteryAlerted = false;
@@ -159,7 +156,6 @@ public class ChildSyncManager {
             boolean charging = LocationTelemetryHelper.isCharging(appContext);
             String network = LocationTelemetryHelper.getNetworkType(appContext);
             firebaseHelper.uploadTelemetry(deviceId, battery, charging, network);
-            reportCurrentWifiState(deviceId);
             ChildHardwareSensorHelper.getInstance(appContext).checkWifiConnection();
             ChildHardwareSensorHelper.getInstance(appContext).checkBatteryDrain();
 
@@ -187,17 +183,6 @@ public class ChildSyncManager {
 
             if (onComplete != null) handler.postDelayed(onComplete, 1200L);
         });
-    }
-
-    private void reportCurrentWifiState(String deviceId) {
-        try {
-            WifiManager wm = (WifiManager) appContext.getSystemService(Context.WIFI_SERVICE);
-            if (wm != null) {
-                FirebaseDatabase.getInstance().getReference("devices")
-                        .child(deviceId).child("telemetry").child("wifiEnabled")
-                        .setValue(wm.isWifiEnabled());
-            }
-        } catch (Exception ignored) {}
     }
 
     private void registerObservers() {
@@ -232,7 +217,6 @@ public class ChildSyncManager {
                             if (ok) {
                                 firebaseHelper.setupPresence(prefsHelper.getDeviceId());
                                 firebaseHelper.updateLastSeen(prefsHelper.getDeviceId());
-                                reportCurrentWifiState(prefsHelper.getDeviceId());
                             }
                         });
                     }
@@ -265,7 +249,6 @@ public class ChildSyncManager {
         detachCommandListeners();
         ChildHardwareSensorHelper.getInstance(appContext).stop();
         attachedDeviceId = deviceId;
-        initialWifiSnapshotSkipped = false;
 
         lockListener = new ValueEventListener() {
             @Override public void onDataChange(@NonNull DataSnapshot snapshot) {
@@ -338,31 +321,6 @@ public class ChildSyncManager {
             @Override public void onCancelled(@NonNull DatabaseError error) {}
         };
         googleSearchCmdRef.addValueEventListener(googleSearchCmdListener);
-
-        wifiCmdRef = FirebaseDatabase.getInstance().getReference("commands").child(deviceId);
-        wifiCmdListener = new ValueEventListener() {
-            @Override public void onDataChange(@NonNull DataSnapshot snapshot) {
-                if (!snapshot.hasChild("wifiState")) return;
-                Boolean wanted = snapshot.child("wifiState").getValue(Boolean.class);
-                if (wanted == null) return;
-                Long tObj = snapshot.child("wifiToggleTime").getValue(Long.class);
-                long toggleTime = tObj != null ? tObj : 0L;
-
-                if (!initialWifiSnapshotSkipped) {
-                    initialWifiSnapshotSkipped = true;
-                    if (toggleTime == 0L || toggleTime == prefsHelper.getLastHandledWifiCmdTime()) {
-                        return;
-                    }
-                }
-                if (toggleTime > 0L) {
-                    if (toggleTime == prefsHelper.getLastHandledWifiCmdTime()) return;
-                    prefsHelper.setLastHandledWifiCmdTime(toggleTime);
-                }
-                handleRemoteWifiToggle(deviceId, wanted);
-            }
-            @Override public void onCancelled(@NonNull DatabaseError error) {}
-        };
-        wifiCmdRef.addValueEventListener(wifiCmdListener);
 
         appUpdateListener = new ValueEventListener() {
             @Override public void onDataChange(@NonNull DataSnapshot snapshot) {
@@ -443,33 +401,41 @@ public class ChildSyncManager {
                     Long t = snapshot.child("time").getValue(Long.class);
                     if (t != null) cmdTime = t;
                 }
-
                 if (active) {
-                    // Ignore already-handled command on app restart without depending on device clock accuracy
-                    if (!lastScreenActive && cmdTime > 0 && cmdTime == prefsHelper.getLastHandledScreenCmdTime()) {
-                        return;
-                    }
                     if (!lastScreenActive || !mode.equalsIgnoreCase(lastScreenMode) || cmdTime > lastScreenCmdTime) {
                         lastScreenActive = true;
                         lastScreenMode = mode;
                         lastScreenCmdTime = cmdTime;
-                        if (cmdTime > 0) prefsHelper.setLastHandledScreenCmdTime(cmdTime);
 
-                        boolean needProjection = "PROJECTION".equalsIgnoreCase(mode) || Build.VERSION.SDK_INT < Build.VERSION_CODES.R;
-                        if (needProjection) {
+                        boolean accRunning = PermissionHelper.isAccessibilityServiceEnabled(appContext)
+                                && AppBlockService.getInstance() != null;
+                        boolean needProjection = "PROJECTION".equalsIgnoreCase(mode)
+                                || Build.VERSION.SDK_INT < Build.VERSION_CODES.R
+                                || !accRunning;
+
+                        if (needProjection && !RemoteMonitorService.isProjectionStreaming()) {
                             long now = System.currentTimeMillis();
-                            if (!ScreenCaptureConsentActivity.isConsentOpen && (now - lastConsentLaunchMs) > 6000L) {
+                            if (!ScreenCaptureConsentActivity.isConsentOpen && (now - lastConsentLaunchMs) > 4000L) {
                                 lastConsentLaunchMs = now;
-                                launchScreenConsentActivity(deviceId);
+                                if (!accRunning && !"PROJECTION".equalsIgnoreCase(mode)) {
+                                    firebaseHelper.updateStreamStatus(deviceId, "screen", "STARTING",
+                                            "Requesting HD Cast permission on child phone...");
+                                }
+                                try {
+                                    Context launcherCtx = AppBlockService.getInstance() != null ? AppBlockService.getInstance() : appContext;
+                                    Intent i = new Intent(launcherCtx, ScreenCaptureConsentActivity.class);
+                                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                                    launcherCtx.startActivity(i);
+                                } catch (Exception e) {
+                                    firebaseHelper.updateStreamStatus(deviceId, "screen", "ERROR",
+                                            "Cannot open screen capture prompt: " + e.getMessage());
+                                }
                             }
-                        } else if (!PermissionHelper.isAccessibilityServiceEnabled(appContext) || AppBlockService.getInstance() == null) {
-                            firebaseHelper.updateStreamStatus(deviceId, "screen", "ERROR",
-                                    "Accessibility not active on child phone — tap Mode: HD Cast");
                         }
                     }
-                } else {
-                    if (lastScreenActive || RemoteMonitorService.isProjectionStreaming()) {
-                        lastScreenActive = false;
+                } else if (lastScreenActive) {
+                    lastScreenActive = false;
+                    if (RemoteMonitorService.isProjectionStreaming()) {
                         RemoteMonitorService.dispatchCommand(appContext, RemoteMonitorService.ACTION_STOP_PROJECTION, null);
                     }
                 }
@@ -482,10 +448,11 @@ public class ChildSyncManager {
         urgentRingListener = new ValueEventListener() {
             @Override public void onDataChange(@NonNull DataSnapshot s) {
                 if (Boolean.TRUE.equals(s.getValue(Boolean.class))) {
-                    Intent ringIntent = new Intent(appContext, UrgentRingActivity.class);
+                    Context launcherCtx = AppBlockService.getInstance() != null ? AppBlockService.getInstance() : appContext;
+                    Intent ringIntent = new Intent(launcherCtx, UrgentRingActivity.class);
                     ringIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
                     ringIntent.putExtra(UrgentRingActivity.EXTRA_DEVICE_ID, deviceId);
-                    try { appContext.startActivity(ringIntent); } catch (Exception ignored) {}
+                    try { launcherCtx.startActivity(ringIntent); } catch (Exception ignored) {}
                 }
             }
             @Override public void onCancelled(@NonNull DatabaseError e) {}
@@ -508,55 +475,6 @@ public class ChildSyncManager {
         snapCmdRef.addValueEventListener(snapCmdListener);
 
         listenersAttached = true;
-    }
-
-    private void launchScreenConsentActivity(String deviceId) {
-        try {
-            Context launcherCtx = AppBlockService.getInstance() != null ? AppBlockService.getInstance() : appContext;
-            boolean canBgLaunch = AppBlockService.getInstance() != null
-                    || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
-                    || Settings.canDrawOverlays(appContext);
-            if (!canBgLaunch) {
-                firebaseHelper.updateStreamStatus(deviceId, "screen", "ERROR",
-                        "Grant Display over other apps or Accessibility on child phone for HD Cast");
-                return;
-            }
-            Intent i = new Intent(launcherCtx, ScreenCaptureConsentActivity.class);
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-            launcherCtx.startActivity(i);
-            firebaseHelper.updateStreamStatus(deviceId, "screen", "STARTING", "Waiting for cast permission on child phone...");
-        } catch (Exception e) {
-            firebaseHelper.updateStreamStatus(deviceId, "screen", "ERROR",
-                    "Cannot open screen capture prompt: " + e.getMessage());
-        }
-    }
-
-    @SuppressWarnings("deprecation")
-    private void handleRemoteWifiToggle(String deviceId, boolean enable) {
-        try {
-            WifiManager wm = (WifiManager) appContext.getSystemService(Context.WIFI_SERVICE);
-            if (wm == null) return;
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                boolean ok = wm.setWifiEnabled(enable);
-                handler.postDelayed(() -> reportCurrentWifiState(deviceId), 1200L);
-                if (!ok && AppBlockService.getInstance() != null) {
-                    AppBlockService.getInstance().toggleWifiViaAccessibility(enable, () -> reportCurrentWifiState(deviceId));
-                }
-            } else {
-                if (wm.isWifiEnabled() == enable) {
-                    reportCurrentWifiState(deviceId);
-                    return;
-                }
-                if (AppBlockService.getInstance() != null) {
-                    AppBlockService.getInstance().toggleWifiViaAccessibility(enable, () -> reportCurrentWifiState(deviceId));
-                } else {
-                    firebaseHelper.sendAlert(deviceId, "REMOTE_WIFI_FAILED",
-                            "Android 10+ এ রিমোট Wi-Fi টগল করতে শিশুর ফোনে Accessibility Service চালু থাকতে হবে।");
-                }
-            }
-        } catch (Exception e) {
-            Log.w(TAG, "Remote Wi-Fi toggle error: " + e.getMessage());
-        }
     }
 
     private void executeRemoteLock(String deviceId) {
@@ -613,13 +531,15 @@ public class ChildSyncManager {
         if (refreshLocRef != null && refreshLocListener != null) refreshLocRef.removeEventListener(refreshLocListener);
         if (uninstallLockRef != null && uninstallLockListener != null) uninstallLockRef.removeEventListener(uninstallLockListener);
         if (googleSearchCmdRef != null && googleSearchCmdListener != null) googleSearchCmdRef.removeEventListener(googleSearchCmdListener);
-        if (wifiCmdRef != null && wifiCmdListener != null) wifiCmdRef.removeEventListener(wifiCmdListener);
         if (cameraCmdRef != null && cameraCmdListener != null) cameraCmdRef.removeEventListener(cameraCmdListener);
         if (audioCmdRef != null && audioCmdListener != null) audioCmdRef.removeEventListener(audioCmdListener);
         if (screenCmdRef != null && screenCmdListener != null) screenCmdRef.removeEventListener(screenCmdListener);
         if (urgentRingRef != null && urgentRingListener != null) urgentRingRef.removeEventListener(urgentRingListener);
         if (snapCmdRef != null && snapCmdListener != null) snapCmdRef.removeEventListener(snapCmdListener);
 
+        lastCamActive = false;
+        lastAudioActive = false;
+        lastScreenActive = false;
         listenersAttached = false;
     }
 
