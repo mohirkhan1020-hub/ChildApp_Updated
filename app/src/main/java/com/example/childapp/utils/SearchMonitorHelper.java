@@ -2,6 +2,8 @@ package com.example.childapp.utils;
 
 import android.accessibilityservice.AccessibilityService;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.TextUtils;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -24,7 +26,7 @@ public class SearchMonitorHelper {
     private static String lastLoggedQuery = "";
     private static long lastLoggedTime = 0L;
     private static long lastBadSearchAlertTime = 0L;
-    private static final android.os.Handler debounceHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private static final Handler debounceHandler = new Handler(Looper.getMainLooper());
     private static Runnable pendingSearchRunnable = null;
 
     private static final List<String> BAD_SEARCH_KEYWORDS = Arrays.asList(
