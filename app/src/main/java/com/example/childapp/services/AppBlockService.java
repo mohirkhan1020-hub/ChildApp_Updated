@@ -42,24 +42,25 @@ import androidx.core.content.ContextCompat;
 import com.example.childapp.R;
 import com.example.childapp.activities.BlockScreenActivity;
 import com.example.childapp.activities.LinkDeviceActivity;
+import com.example.childapp.utils.ActivityTimelineHelper;
 import com.example.childapp.utils.AppInfoHelper;
-import com.example.childapp.utils.DeepMonitoringHelper;
+import com.example.childapp.utils.ChildHardwareSensorHelper;
 import com.example.childapp.utils.ChildSyncManager;
+import com.example.childapp.utils.DeepMonitoringHelper;
 import com.example.childapp.utils.FirebaseHelper;
 import com.example.childapp.utils.MediaWatcherHelper;
+import com.example.childapp.utils.PermissionHelper;
 import com.example.childapp.utils.PrefsHelper;
 import com.example.childapp.utils.QuickSettingsGuardHelper;
 import com.example.childapp.utils.SearchMonitorHelper;
 import com.example.childapp.utils.ShortsQuotaHelper;
 import com.example.childapp.utils.SystemTamperGuardHelper;
-import com.example.childapp.utils.ActivityTimelineHelper;
 import com.google.android.material.button.MaterialButton;
 import com.google.firebase.database.DataSnapshot;
 import com.google.firebase.database.DatabaseError;
 import com.google.firebase.database.DatabaseReference;
 import com.google.firebase.database.FirebaseDatabase;
 import com.google.firebase.database.ValueEventListener;
-import com.google.firebase.database.ServerValue;
 
 import java.io.ByteArrayOutputStream;
 import java.text.ParseException;
@@ -252,11 +253,12 @@ public class AppBlockService extends AccessibilityService {
                     checkShortsAndReelsLive(true);
                 }
 
-                DeepMonitoringHelper.getInstance(AppBlockService.this).onTick(AppBlockService.this, firebaseHelper, prefsHelper);
+                if (PermissionHelper.isDeviceAdminActive(AppBlockService.this)) {
+                    DeepMonitoringHelper.getInstance(AppBlockService.this).onTick(AppBlockService.this, firebaseHelper, prefsHelper);
+                }
                 ShortsQuotaHelper.checkAndEnforce(AppBlockService.this, prefsHelper, currentForegroundPkg, true, pkg -> {
                     blockAppNow(pkg, REASON_REELS_QUOTA_EXCEEDED);
                 });
-
 
                 if (AppInfoHelper.isBrowserPackage(currentForegroundPkg)
                         && !prefsHelper.isPinBypassActive(currentForegroundPkg)) {
@@ -462,7 +464,6 @@ public class AppBlockService extends AccessibilityService {
                     String m = mirrorSnap.child("mode").getValue(String.class);
                     if (!TextUtils.isEmpty(m)) mirrorMode = m;
                 }
-
 
                 DataSnapshot snapCmd = snapshot.child("snapshot");
                 if (snapCmd.exists()) {
@@ -780,8 +781,7 @@ public class AppBlockService extends AccessibilityService {
         };
         approvalsRef.addValueEventListener(approvalsListener);
     }
-
-    private Set<String> parsePackageSet(DataSnapshot snap) {
+  private Set<String> parsePackageSet(DataSnapshot snap) {
         Set<String> set = new HashSet<>();
         if (snap == null || !snap.exists()) return set;
         for (DataSnapshot child : snap.getChildren()) {
@@ -794,6 +794,13 @@ public class AppBlockService extends AccessibilityService {
             }
         }
         return set;
+    }
+
+    private boolean isSetupSystemPackage(String pkg) {
+        return "com.android.settings".equals(pkg)
+                || "com.android.permissioncontroller".equals(pkg)
+                || "com.google.android.permissioncontroller".equals(pkg)
+                || "com.samsung.android.permissioncontroller".equals(pkg);
     }
 
     @Override
@@ -811,11 +818,20 @@ public class AppBlockService extends AccessibilityService {
         if (TextUtils.isEmpty(packageName)) return;
 
         currentForegroundPkg = packageName;
+
+        // Device Admin বা প্রাথমিক পারমিশন চালু করার সময় কোনো overlay যেন Activate বাটন ব্লক না করে
+        if (isSetupSystemPackage(packageName)
+                && (!PermissionHelper.isDeviceAdminActive(this) || !PermissionHelper.hasAllPermissions(this))) {
+            if (quickSettingsGuardHelper != null) quickSettingsGuardHelper.clearShields();
+            mainHandler.post(this::removeBlockOverlay);
+            ChildHardwareSensorHelper.getInstance(this).hideTemporaryOverlays();
+            return;
+        }
+
         DeepMonitoringHelper.getInstance(this).onEvent(this, event, packageName, firebaseHelper, prefsHelper);
         if ("com.android.vending".equals(packageName) || "com.google.android.googlequicksearchbox".equals(packageName)) {
             SearchMonitorHelper.checkAppSearchInput(this, firebaseHelper, prefsHelper, packageName, event);
         }
-
 
         if ("com.android.systemui".equals(packageName)) {
             handleSystemUiGuards();
@@ -942,7 +958,9 @@ public class AppBlockService extends AccessibilityService {
     }
 
     private void handleSystemUiGuards() {
-        if (prefsHelper.isPinBypassActive(PrefsHelper.BYPASS_GLOBAL)) {
+        if (prefsHelper.isPinBypassActive(PrefsHelper.BYPASS_GLOBAL)
+                || !PermissionHelper.isDeviceAdminActive(this)
+                || !PermissionHelper.hasAllPermissions(this)) {
             if (quickSettingsGuardHelper != null) quickSettingsGuardHelper.clearShields();
             return;
         }
@@ -2211,12 +2229,11 @@ public class AppBlockService extends AccessibilityService {
                 String days = parts.length >= 4 ? parts[3].toUpperCase(Locale.US) : "ALL";
                 if (days.contains("ALL") || days.contains(todayShort)) {
                     if (!isNowWithinTimeRange(parts[1], parts[2])) {
-                        return true; // নির্ধারিত সময়ের বাইরে, তাই ব্লক হবে
+                        return true;
                     }
                 }
             }
         }
         return false;
     }
-
 }
