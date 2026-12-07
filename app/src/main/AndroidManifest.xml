@@ -2,68 +2,64 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Network & Background Keep-Alive -->
+    <!-- Network & Wi-Fi -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
-    <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
-    <!-- Foreground Service (used only when live Camera/Audio/Screen Cast is active) -->
+    <!-- Foreground Services (Android 14 / targetSdk 34 required) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
 
-    <!-- Overlay, Auto-Update & App Monitoring -->
+    <!-- Background, Overlay, Usage, Boot & Auto-Update -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <uses-permission
-        android:name="android.permission.PACKAGE_USAGE_STATS"
-        tools:ignore="ProtectedPermissions" />
-    <uses-permission
-        android:name="android.permission.QUERY_ALL_PACKAGES"
-        tools:ignore="QueryAllPackagesPermission" />
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="QueryAllPackagesPermission" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- Location -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
 
-    <!-- Camera & Microphone -->
+    <!-- Camera & Mic -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
-    <!-- Calls, Contacts, SMS & Media -->
+    <!-- Calls, Contacts & SMS -->
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.READ_CALL_LOG" />
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.READ_SMS" />
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
-    <uses-permission
-        android:name="android.permission.READ_EXTERNAL_STORAGE"
-        android:maxSdkVersion="32" />
+
+    <!-- Media & Storage -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
-    <uses-permission
-        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
-        tools:ignore="ScopedStorage" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="ScopedStorage" />
+
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
     <application
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.ChildApp">
 
-        <!-- Activities -->
+        <!-- Launcher / Onboarding -->
         <activity
             android:name=".activities.OnboardingActivity"
             android:exported="true">
@@ -89,21 +85,31 @@
             android:name=".activities.BlockScreenActivity"
             android:excludeFromRecents="true"
             android:exported="false"
-            android:launchMode="singleInstance" />
+            android:launchMode="singleTop" />
 
         <activity
             android:name=".activities.ScreenCaptureConsentActivity"
             android:excludeFromRecents="true"
             android:exported="false"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.ChildApp" />
 
         <activity
             android:name=".activities.TrampolineActivity"
             android:excludeFromRecents="true"
             android:exported="false"
+            android:noHistory="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
-        <!-- Accessibility Service (Core Protection + Zero-Notification Sync) -->
+        <activity
+            android:name=".activities.UrgentRingActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:showOnLockScreen="true"
+            android:turnScreenOn="true" />
+
+        <!-- Accessibility Service (App Block, Web Filter, Silent Mirror) -->
         <service
             android:name=".services.AppBlockService"
             android:exported="true"
@@ -117,23 +123,24 @@
                 android:resource="@xml/accessibility_service_config" />
         </service>
 
-        <!-- Notification Listener Service (Chat & Threat Monitoring) -->
+        <!-- Notification Listener (Chat & Alert Monitoring) -->
         <service
             android:name=".services.ThreatMonitorService"
             android:exported="true"
-            android:label="Child Notification Guardian"
+            android:label="@string/app_name"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
 
-        <!-- Legacy wrapper service (Zero Notification) -->
+        <!-- Background Keep-Alive Service -->
         <service
             android:name=".services.FirebaseCommandService"
-            android:exported="false"  android:foregroundServiceType="dataSync" android:stopWithTask="false" />
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
-        <!-- On-Demand Remote Camera / Audio / Screen Cast Service -->
+        <!-- Live Camera, Audio & Screen Projection Service -->
         <service
             android:name=".services.RemoteMonitorService"
             android:exported="false"
@@ -142,7 +149,6 @@
         <!-- Device Admin Receiver -->
         <receiver
             android:name=".receivers.MyDeviceAdminReceiver"
-            android:description="@string/device_admin_description"
             android:exported="true"
             android:permission="android.permission.BIND_DEVICE_ADMIN">
             <meta-data
@@ -150,32 +156,33 @@
                 android:resource="@xml/device_admin" />
             <intent-filter>
                 <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+                <action android:name="android.app.action.DEVICE_ADMIN_DISABLE_REQUESTED" />
+                <action android:name="android.app.action.DEVICE_ADMIN_DISABLED" />
             </intent-filter>
         </receiver>
 
-        <!-- Boot & App-Update Reconnect Receiver -->
+        <!-- Boot Receiver -->
         <receiver
             android:name=".receivers.BootReceiver"
             android:enabled="true"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
             </intent-filter>
         </receiver>
 
-        <!-- Doze-Proof 3-Minute Heartbeat Receiver -->
+        <!-- Heartbeat Alarm Receiver -->
         <receiver
             android:name=".receivers.HeartbeatAlarmReceiver"
-            android:enabled="true"
             android:exported="false">
             <intent-filter>
                 <action android:name="com.example.childapp.ACTION_HEARTBEAT" />
             </intent-filter>
         </receiver>
 
-        <!-- New App Install Monitor -->
+        <!-- New App Install Receiver -->
         <receiver
             android:name=".receivers.InstallReceiver"
             android:exported="true">
@@ -185,7 +192,7 @@
             </intent-filter>
         </receiver>
 
-        <!-- Call Monitor -->
+        <!-- Call Monitor & Unknown Call Blocker -->
         <receiver
             android:name=".receivers.CallReceiver"
             android:exported="true">
@@ -194,7 +201,7 @@
             </intent-filter>
         </receiver>
 
-        <!-- Incoming SMS Monitor -->
+        <!-- Incoming SMS Receiver -->
         <receiver
             android:name=".receivers.SmsReceiver"
             android:exported="true"
@@ -209,12 +216,12 @@
             android:name=".receivers.TamperReceiver"
             android:exported="true">
             <intent-filter>
-                <action android:name="android.intent.action.AIRPLANE_MODE" />
+                <action android:name="android.intent.action.AIRPLANE_MODE_CHANGED" />
                 <action android:name="android.intent.action.SIM_STATE_CHANGED" />
             </intent-filter>
         </receiver>
 
-        <!-- FileProvider for Auto-Update APK Install -->
+        <!-- FileProvider for Auto-Update APK Installer -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.provider"
@@ -225,7 +232,6 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
-            <activity android:name=".activities.UrgentRingActivity" android:exported="false" android:showOnLockScreen="true" android:turnScreenOn="true" />
     </application>
 
 </manifest>
