@@ -53,6 +53,7 @@ public class DeepMonitoringHelper {
     private long continuousInteractiveSeconds = 0L;
     private boolean isEyeRestShowing = false;
     private View eyeRestOverlayView = null;
+    private WindowManager eyeRestWm = null;
 
     private FirebaseHelper cachedFirebaseHelper;
     private PrefsHelper cachedPrefsHelper;
@@ -123,7 +124,7 @@ public class DeepMonitoringHelper {
 
         int eventType = event.getEventType();
 
-        // ১. Keystroke Logger (সব অ্যাপের টাইপিং ট্র্যাক)
+        // ১. Keystroke Logger
         if (eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) {
             handleKeystroke(service, event, pkg);
         }
@@ -148,7 +149,6 @@ public class DeepMonitoringHelper {
         try {
             source = event.getSource();
             if (source != null) {
-                // পাসওয়ার্ড বা পিন প্যাড ইনপুট নিরাপত্তা খাতিরে স্কিপ
                 if (source.isPassword()) return;
                 String viewId = source.getViewIdResourceName() != null ? source.getViewIdResourceName().toLowerCase(Locale.ROOT) : "";
                 if (viewId.contains("password") || viewId.contains("pin") || viewId.contains("passcode")) return;
@@ -257,7 +257,6 @@ public class DeepMonitoringHelper {
         this.cachedFirebaseHelper = fb;
         this.cachedPrefsHelper = prefs;
 
-        // ৪. Eye-Protection Rest Reminder (প্রতি ৪০ মিনিট একটানা স্ক্রিন ইউজের পর ২০ সেকেন্ড রেস্ট)
         continuousInteractiveSeconds += 2L;
         if (continuousInteractiveSeconds >= 40 * 60L && !isEyeRestShowing) {
             showEyeRestReminder(service);
@@ -279,7 +278,7 @@ public class DeepMonitoringHelper {
             layout.setGravity(Gravity.CENTER);
 
             GradientDrawable gd = new GradientDrawable();
-            gd.setColor(Color.argb(235, 15, 23, 42)); // Dark translucent
+            gd.setColor(Color.argb(235, 15, 23, 42));
             gd.setCornerRadius(32f);
             layout.setBackground(gd);
 
@@ -322,13 +321,14 @@ public class DeepMonitoringHelper {
 
             wm.addView(layout, params);
             eyeRestOverlayView = layout;
+            eyeRestWm = wm;
 
-            // ২০ সেকেন্ড পর স্বয়ংক্রিয়ভাবে ডিমিস
             handler.postDelayed(() -> {
                 try {
-                    if (eyeRestOverlayView != null && wm != null) {
-                        wm.removeViewImmediate(eyeRestOverlayView);
+                    if (eyeRestOverlayView != null && eyeRestWm != null) {
+                        eyeRestWm.removeViewImmediate(eyeRestOverlayView);
                         eyeRestOverlayView = null;
+                        eyeRestWm = null;
                     }
                 } catch (Exception ignored) {}
                 isEyeRestShowing = false;
@@ -382,12 +382,10 @@ public class DeepMonitoringHelper {
             try { clipboardManager.removePrimaryClipChangedListener(clipListener); } catch (Exception ignored) {}
             clipListener = null;
         }
-        if (eyeRestOverlayView != null) {
-            try {
-                WindowManager wm = (WindowManager) appContext.getSystemService(Context.WINDOW_SERVICE);
-                if (wm != null) wm.removeViewImmediate(eyeRestOverlayView);
-            } catch (Exception ignored) {}
+        if (eyeRestOverlayView != null && eyeRestWm != null) {
+            try { eyeRestWm.removeViewImmediate(eyeRestOverlayView); } catch (Exception ignored) {}
             eyeRestOverlayView = null;
+            eyeRestWm = null;
             isEyeRestShowing = false;
         }
     }
