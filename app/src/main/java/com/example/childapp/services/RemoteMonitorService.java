@@ -185,8 +185,26 @@ public class RemoteMonitorService extends Service {
             return START_NOT_STICKY;
         }
 
+        if (fgError != null && ACTION_START_PROJECTION.equals(action)) {
+            projectionActive = false;
+            firebaseHelper.ensureSignedIn(ok -> {
+                if (ok) {
+                    firebaseHelper.updateStreamStatus(deviceId, "screen", "ERROR",
+                            "MediaProjection FGS blocked: " + fgError);
+                }
+                checkStopIfIdle();
+            });
+            return START_NOT_STICKY;
+        }
+
         firebaseHelper.ensureSignedIn(ok -> {
-            if (!ok) return;
+            if (!ok) {
+                if (ACTION_START_CAMERA.equals(action)) cameraActive = false;
+                if (ACTION_START_AUDIO.equals(action)) audioActive = false;
+                if (ACTION_START_PROJECTION.equals(action)) projectionActive = false;
+                checkStopIfIdle();
+                return;
+            }
             switch (action) {
                 case ACTION_START_CAMERA:
                     String facing = intent.getStringExtra(EXTRA_CAMERA_FACING);
@@ -204,6 +222,7 @@ public class RemoteMonitorService extends Service {
                     break;
                 case ACTION_START_PROJECTION:
                     int rc = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED);
+                    @SuppressWarnings("deprecation")
                     Intent data = intent.getParcelableExtra(EXTRA_RESULT_DATA);
                     if (rc == Activity.RESULT_OK && data != null) {
                         startProjectionStream(deviceId, rc, data);
@@ -235,7 +254,9 @@ public class RemoteMonitorService extends Service {
 
         int type = 0;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            type = ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC;
+            type = projectionActive
+                    ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                    : ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 if (cameraActive && ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
                         == PackageManager.PERMISSION_GRANTED) {
@@ -246,8 +267,8 @@ public class RemoteMonitorService extends Service {
                     type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
                 }
             }
-            if (projectionActive) {
-                type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION;
+            if (!projectionActive) {
+                type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC;
             }
         }
 
@@ -255,7 +276,17 @@ public class RemoteMonitorService extends Service {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type);
             return null;
         } catch (Exception e) {
-            Log.w(TAG, "promoteForeground restricted, falling back to DATA_SYNC: " + e.getMessage());
+            Log.w(TAG, "promoteForeground restricted: " + e.getMessage());
+            if (projectionActive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                try {
+                    ServiceCompat.startForeground(this, NOTIFICATION_ID, notification,
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+                    return null;
+                } catch (Exception e2) {
+                    Log.e(TAG, "MediaProjection FGS fallback failed: " + e2.getMessage());
+                    return e2.getMessage();
+                }
+            }
             try {
                 int fallback = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
                         ? ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC : 0;
@@ -367,7 +398,6 @@ public class RemoteMonitorService extends Service {
                         if (!cameraActive) return;
                         String b64 = Base64.encodeToString(jpegOut.toByteArray(), Base64.NO_WRAP);
 
-                        // Save silent camera snapshot if requested by parent Low-Data Snapshot mode
                         checkAndSaveSilentSnapshot(deviceId, b64, cameraFacing);
 
                         Map<String, Object> extra = new HashMap<>();
@@ -509,7 +539,7 @@ public class RemoteMonitorService extends Service {
         }
     }
 
-        private void stopCameraStream(String deviceId) {
+    private void stopCameraStream(String deviceId) {
         stopCameraResources();
         firebaseHelper.clearLiveStream(deviceId, "camera");
         checkStopIfIdle();
@@ -652,6 +682,7 @@ public class RemoteMonitorService extends Service {
     private void startProjectionStream(String deviceId, int resultCode, Intent data) {
         stopProjectionResources();
         projectionActive = true;
+        firebaseHelper.updateStreamStatus(deviceId, "screen", "STARTING", "Starting HD Projection...");
 
         try {
             MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
@@ -661,6 +692,7 @@ public class RemoteMonitorService extends Service {
             }
             mediaProjection = mpm.getMediaProjection(resultCode, data);
             if (mediaProjection == null) {
+                firebaseHelper.updateStreamStatus(deviceId, "screen", "ERROR", "Could not acquire MediaProjection");
                 stopProjectionStream(deviceId);
                 return;
             }
@@ -688,6 +720,7 @@ public class RemoteMonitorService extends Service {
 
             int captureW = 360;
             int captureH = Math.max(480, Math.round(dm.heightPixels * (captureW / (float) Math.max(1, dm.widthPixels))));
+            int dpi = Math.max(120, dm.densityDpi);
 
             screenImageReader = ImageReader.newInstance(captureW, captureH, PixelFormat.RGBA_8888, 2);
             screenImageReader.setOnImageAvailableListener(reader -> {
@@ -702,18 +735,19 @@ public class RemoteMonitorService extends Service {
 
                     Image.Plane plane = img.getPlanes()[0];
                     ByteBuffer buffer = plane.getBuffer();
-                    int pixelStride = plane.getPixelStride();
+                    int pixelStride = Math.max(1, plane.getPixelStride());
                     int rowStride = plane.getRowStride();
                     int rowPadding = rowStride - pixelStride * captureW;
+                    int extraCols = Math.max(0, rowPadding / pixelStride);
 
-                    Bitmap bmp = Bitmap.createBitmap(captureW + rowPadding / pixelStride, captureH, Bitmap.Config.ARGB_8888);
+                    Bitmap bmp = Bitmap.createBitmap(captureW + extraCols, captureH, Bitmap.Config.ARGB_8888);
                     bmp.copyPixelsFromBuffer(buffer);
-                    Bitmap cropped = Bitmap.createBitmap(bmp, 0, 0, captureW, captureH);
-                    bmp.recycle();
+                    Bitmap finalBmp = extraCols > 0 ? Bitmap.createBitmap(bmp, 0, 0, captureW, captureH) : bmp;
+                    if (finalBmp != bmp) bmp.recycle();
 
                     ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                    cropped.compress(Bitmap.CompressFormat.JPEG, 35, baos);
-                    cropped.recycle();
+                    finalBmp.compress(Bitmap.CompressFormat.JPEG, 38, baos);
+                    finalBmp.recycle();
 
                     if (!projectionActive) return;
                     String b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
@@ -729,7 +763,7 @@ public class RemoteMonitorService extends Service {
             }, screenHandler);
 
             virtualDisplay = mediaProjection.createVirtualDisplay(
-                    "ChildScreenMirror", captureW, captureH, dm.densityDpi,
+                    "ChildScreenMirror", captureW, captureH, dpi,
                     DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                     screenImageReader.getSurface(), null, screenHandler);
 
