@@ -1,9 +1,10 @@
 package com.example.childapp.utils;
 
-import android.content.BroadcastReceiver;
+import android.Manifest;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.GradientDrawable;
@@ -17,9 +18,6 @@ import android.media.AudioAttributes;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.media.MediaRecorder;
-import android.net.ConnectivityManager;
-import android.net.Network;
-import android.net.NetworkCapabilities;
 import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
 import android.os.BatteryManager;
@@ -27,6 +25,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.provider.Settings;
 import android.text.TextUtils;
 import android.util.Base64;
 import android.util.TypedValue;
@@ -38,13 +37,16 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
+import androidx.core.content.ContextCompat;
 
+import com.example.childapp.services.AppBlockService;
 import com.google.firebase.database.DataSnapshot;
 import com.google.firebase.database.DatabaseError;
 import com.google.firebase.database.DatabaseReference;
 import com.google.firebase.database.FirebaseDatabase;
 import com.google.firebase.database.ValueEventListener;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -87,11 +89,11 @@ public class ChildHardwareSensorHelper implements SensorEventListener {
     // Intercom Voice
     private long lastPlayedIntercomTime = 0L;
     private MediaPlayer intercomPlayer = null;
+    private File lastIntercomFile = null;
 
     // Firebase Listeners
-    private ValueEventListener flashlightListener, lockNoticeListener, intercomListener;
+    private ValueEventListener flashlightListener, lockNoticeListener, intercomListener, grayscaleListener;
     private DatabaseReference flashlightRef, lockNoticeRef, intercomRef, grayscaleRef;
-    private ValueEventListener grayscaleListener;
 
     public static ChildHardwareSensorHelper getInstance(@NonNull Context ctx) {
         if (instance == null) {
@@ -164,7 +166,6 @@ public class ChildHardwareSensorHelper implements SensorEventListener {
     public void onSensorChanged(SensorEvent event) {
         if (event.sensor.getType() != Sensor.TYPE_ACCELEROMETER) return;
 
-        // শুধু স্ক্রিন চালু থাকলে হাঁটার মোশন চেক করব
         boolean isScreenOn = powerManager != null && powerManager.isInteractive();
         if (!isScreenOn) {
             walkingConsecutiveCount = 0L;
@@ -177,16 +178,14 @@ public class ChildHardwareSensorHelper implements SensorEventListener {
         double mag = Math.sqrt(x * x + y * y + z * z);
         double delta = Math.abs(mag - SensorManager.GRAVITY_EARTH);
 
-        // হাঁটার ছন্দের আন্দোলন শনাক্তকরণ (রhythmic acceleration spikes)
         if (delta > 2.2) {
             walkingConsecutiveCount++;
-            if (walkingConsecutiveCount >= 10) { // প্রায় ৫-৭ সেকেন্ড একটানা হাঁটা
+            if (walkingConsecutiveCount >= 10) {
                 long now = System.currentTimeMillis();
                 if (now - lastWalkingAlertTime > 60_000L) {
                     lastWalkingAlertTime = now;
-                    mainHandler.post(() -> {
-                        Toast.makeText(context, "⚠️ রাস্তা পার হওয়ার সময় ফোনে তাকাবেন না!", Toast.LENGTH_LONG).show();
-                    });
+                    mainHandler.post(() ->
+                            Toast.makeText(context, "⚠️ রাস্তা পার হওয়ার সময় ফোনে তাকাবেন না!", Toast.LENGTH_LONG).show());
                     if (firebaseHelper != null && !TextUtils.isEmpty(deviceId)) {
                         firebaseHelper.sendAlert(deviceId, "WALKING_AND_LOOKING",
                                 "⚠️ শিশু রাস্তায় হেঁটে চলার সময় ফোনে তাকিয়ে ছিল!");
@@ -204,7 +203,6 @@ public class ChildHardwareSensorHelper implements SensorEventListener {
     private void attachFirebaseCommands() {
         if (TextUtils.isEmpty(deviceId)) return;
 
-        // ৪. বেডটাইম গ্রেস্কেল মোড লিসেনার
         grayscaleRef = FirebaseDatabase.getInstance().getReference("settings").child(deviceId).child("bedtimeGrayscale");
         grayscaleListener = new ValueEventListener() {
             @Override
@@ -216,7 +214,6 @@ public class ChildHardwareSensorHelper implements SensorEventListener {
         };
         grayscaleRef.addValueEventListener(grayscaleListener);
 
-        // ১. ফ্ল্যাশলাইট কমান্ড
         flashlightRef = FirebaseDatabase.getInstance().getReference("commands").child(deviceId).child("flashlight");
         flashlightListener = new ValueEventListener() {
             @Override
@@ -228,7 +225,6 @@ public class ChildHardwareSensorHelper implements SensorEventListener {
         };
         flashlightRef.addValueEventListener(flashlightListener);
 
-        // ২. লকস্ক্রিন পারসিস্টেন্ট মেসেজ
         lockNoticeRef = FirebaseDatabase.getInstance().getReference("settings").child(deviceId).child("lockscreenNotice");
         lockNoticeListener = new ValueEventListener() {
             @Override
@@ -241,7 +237,6 @@ public class ChildHardwareSensorHelper implements SensorEventListener {
         };
         lockNoticeRef.addValueEventListener(lockNoticeListener);
 
-        // ৩. পুশ-টু-টক ইন্টারকম অডিও প্লেয়ার
         intercomRef = FirebaseDatabase.getInstance().getReference("commands").child(deviceId).child("intercom");
         intercomListener = new ValueEventListener() {
             @Override
@@ -309,7 +304,6 @@ public class ChildHardwareSensorHelper implements SensorEventListener {
                     return;
                 }
 
-                // ১৫ মিনিটে ১০% বা তার বেশি ব্যাটারি ড্রপ হলে
                 if (now - lastBatterySampleTime >= 15 * 60_000L) {
                     int drop = lastBatterySample - pct;
                     if (drop >= 10) {
@@ -327,6 +321,16 @@ public class ChildHardwareSensorHelper implements SensorEventListener {
         } catch (Exception ignored) {}
     }
 
+    public void hideTemporaryOverlays() {
+        mainHandler.post(() -> {
+            if (lockNoticeOverlay != null && activeOverlayWm != null) {
+                try { activeOverlayWm.removeViewImmediate(lockNoticeOverlay); } catch (Exception ignored) {}
+                lockNoticeOverlay = null;
+                activeOverlayWm = null;
+            }
+        });
+    }
+
     private void updateLockscreenNotice(String text, boolean enabled) {
         mainHandler.post(() -> {
             try {
@@ -338,9 +342,11 @@ public class ChildHardwareSensorHelper implements SensorEventListener {
                 if (!enabled || TextUtils.isEmpty(text)) {
                     return;
                 }
+                if (!PermissionHelper.isDeviceAdminActive(context) || !PermissionHelper.hasAllPermissions(context)) {
+                    return;
+                }
 
-                com.example.childapp.services.AppBlockService accService =
-                        com.example.childapp.services.AppBlockService.getInstance();
+                AppBlockService accService = AppBlockService.getInstance();
                 WindowManager targetWm = null;
                 int layoutType;
                 if (accService != null) {
@@ -348,8 +354,7 @@ public class ChildHardwareSensorHelper implements SensorEventListener {
                     layoutType = Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1
                             ? WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
                             : WindowManager.LayoutParams.TYPE_PHONE;
-                } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M
-                        || android.provider.Settings.canDrawOverlays(context)) {
+                } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)) {
                     targetWm = windowManager;
                     layoutType = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                             ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -399,7 +404,7 @@ public class ChildHardwareSensorHelper implements SensorEventListener {
         new Thread(() -> {
             try {
                 byte[] audioBytes = Base64.decode(base64PcmOrAudio, Base64.DEFAULT);
-                File tempAudio = new File(context.getCacheDir(), "intercom_voice.3gp");
+                File tempAudio = new File(context.getCacheDir(), "intercom_" + System.currentTimeMillis() + ".3gp");
                 try (FileOutputStream fos = new FileOutputStream(tempAudio)) {
                     fos.write(audioBytes);
                 }
@@ -409,18 +414,26 @@ public class ChildHardwareSensorHelper implements SensorEventListener {
                         AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
                         if (am != null) {
                             int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
-                            am.setStreamVolume(AudioManager.STREAM_MUSIC, (int)(max * 0.85f), 0);
+                            am.setStreamVolume(AudioManager.STREAM_MUSIC, (int) (max * 0.85f), 0);
                         }
 
                         if (intercomPlayer != null) {
                             try { intercomPlayer.release(); } catch (Exception ignored) {}
                         }
+                        if (lastIntercomFile != null && lastIntercomFile.exists()) {
+                            lastIntercomFile.delete();
+                        }
+                        lastIntercomFile = tempAudio;
+
                         intercomPlayer = new MediaPlayer();
                         intercomPlayer.setAudioAttributes(new AudioAttributes.Builder()
                                 .setUsage(AudioAttributes.USAGE_MEDIA)
                                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                                 .build());
                         intercomPlayer.setDataSource(tempAudio.getAbsolutePath());
+                        intercomPlayer.setOnCompletionListener(mp -> {
+                            try { tempAudio.delete(); } catch (Exception ignored) {}
+                        });
                         intercomPlayer.prepare();
                         intercomPlayer.start();
                         Toast.makeText(context, "📢 প্যারেন্টের ভয়েস মেসেজ...", Toast.LENGTH_SHORT).show();
@@ -431,8 +444,8 @@ public class ChildHardwareSensorHelper implements SensorEventListener {
     }
 
     public void recordAndUploadSosAudio(String devId) {
-        if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO)
-                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED) {
             return;
         }
         new Thread(() -> {
@@ -462,7 +475,7 @@ public class ChildHardwareSensorHelper implements SensorEventListener {
                     new Thread(() -> {
                         try {
                             if (tempSos.exists() && tempSos.length() > 500) {
-                                java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+                                ByteArrayOutputStream baos = new ByteArrayOutputStream();
                                 try (FileInputStream fis = new FileInputStream(tempSos)) {
                                     byte[] buf = new byte[4096];
                                     int n;
@@ -489,7 +502,7 @@ public class ChildHardwareSensorHelper implements SensorEventListener {
         }).start();
     }
 
-        public void stop() {
+    public synchronized void stop() {
         if (sensorManager != null) {
             try { sensorManager.unregisterListener(this); } catch (Exception ignored) {}
         }
@@ -499,19 +512,25 @@ public class ChildHardwareSensorHelper implements SensorEventListener {
         if (lockNoticeRef != null && lockNoticeListener != null) lockNoticeRef.removeEventListener(lockNoticeListener);
         if (intercomRef != null && intercomListener != null) intercomRef.removeEventListener(intercomListener);
         if (grayscaleRef != null && grayscaleListener != null) grayscaleRef.removeEventListener(grayscaleListener);
-        flashlightListener = null; lockNoticeListener = null; intercomListener = null; grayscaleListener = null;
+        flashlightListener = null;
+        lockNoticeListener = null;
+        intercomListener = null;
+        grayscaleListener = null;
         started = false;
         if (intercomPlayer != null) {
             try { intercomPlayer.release(); } catch (Exception ignored) {}
             intercomPlayer = null;
         }
+        if (lastIntercomFile != null && lastIntercomFile.exists()) {
+            try { lastIntercomFile.delete(); } catch (Exception ignored) {}
+            lastIntercomFile = null;
+        }
     }
 
     private void setGrayscaleMode(boolean enable) {
         try {
-            android.provider.Settings.Secure.putInt(context.getContentResolver(), "accessibility_display_daltonizer_enabled", enable ? 1 : 0);
-            android.provider.Settings.Secure.putInt(context.getContentResolver(), "accessibility_display_daltonizer", 0);
+            Settings.Secure.putInt(context.getContentResolver(), "accessibility_display_daltonizer_enabled", enable ? 1 : 0);
+            Settings.Secure.putInt(context.getContentResolver(), "accessibility_display_daltonizer", 0);
         } catch (Exception ignored) {}
     }
-
 }
