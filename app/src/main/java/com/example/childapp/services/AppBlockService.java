@@ -198,6 +198,7 @@ public class AppBlockService extends AccessibilityService {
     private long lastShortsActionTime = 0L;
     private long lastReelsCheckEventTime = 0L;
     private long lastSocialScanTime = 0L;
+    private long lastContentBlockCheckTime = 0L;
     private String currentForegroundPkg = "";
 
     private String lastBlockedPackage = "";
@@ -258,24 +259,42 @@ public class AppBlockService extends AccessibilityService {
             boolean screenOn = powerManager == null || powerManager.isInteractive();
             if (screenOn && prefsHelper != null && prefsHelper.isDeviceLinked()) {
                 String today = AppInfoHelper.getTodayDateKey();
+                String livePkg = resolveActiveWindowPackage();
+                if (!TextUtils.isEmpty(livePkg) && !livePkg.equals(getPackageName())) {
+                    currentForegroundPkg = livePkg;
+                }
+                String targetPkg = currentForegroundPkg;
 
-                if (isReelsOrShortsApp(currentForegroundPkg)) {
+                if (!TextUtils.isEmpty(targetPkg)
+                        && !isEssentialPackage(targetPkg)
+                        && !prefsHelper.isPinBypassActive(targetPkg)) {
+                    if (prefsHelper.isInstantBlockEnabled() && !isCriticalCallOrSelf(targetPkg)) {
+                        blockAppNow(targetPkg, REASON_INSTANT_BLOCK);
+                    } else {
+                        String reason = checkBlockCondition(targetPkg);
+                        if (reason != null) {
+                            blockAppNow(targetPkg, reason);
+                        }
+                    }
+                }
+
+                if (isReelsOrShortsApp(targetPkg)) {
                     checkShortsAndReelsLive(true);
                 }
 
                 if (PermissionHelper.isDeviceAdminActive(AppBlockService.this)) {
                     DeepMonitoringHelper.getInstance(AppBlockService.this).onTick(AppBlockService.this, firebaseHelper, prefsHelper);
                 }
-                ShortsQuotaHelper.checkAndEnforce(AppBlockService.this, prefsHelper, currentForegroundPkg, true, pkg -> {
+                ShortsQuotaHelper.checkAndEnforce(AppBlockService.this, prefsHelper, targetPkg, true, pkg -> {
                     blockAppNow(pkg, REASON_REELS_QUOTA_EXCEEDED);
                 });
 
-                if (AppInfoHelper.isBrowserPackage(currentForegroundPkg)
-                        && !prefsHelper.isPinBypassActive(currentForegroundPkg)) {
+                if (AppInfoHelper.isBrowserPackage(targetPkg)
+                        && !prefsHelper.isPinBypassActive(targetPkg)) {
                     prefsHelper.addTodayWebSeconds(today, 2L);
                     int webLimitMin = prefsHelper.getWebTimeLimitMin();
                     if (webLimitMin > 0 && (prefsHelper.getTodayWebSeconds(today) / 60L) >= webLimitMin) {
-                        blockAppNow(currentForegroundPkg, REASON_WEB_TIME_LIMIT);
+                        blockAppNow(targetPkg, REASON_WEB_TIME_LIMIT);
                     }
                 }
 
@@ -774,6 +793,16 @@ public class AppBlockService extends AccessibilityService {
                 }
 
                 prefsHelper.setLastSyncTime(System.currentTimeMillis());
+
+                mainHandler.post(() -> {
+                    String fg = !TextUtils.isEmpty(currentForegroundPkg) ? currentForegroundPkg : resolveActiveWindowPackage();
+                    if (!TextUtils.isEmpty(fg) && !isEssentialPackage(fg) && !prefsHelper.isPinBypassActive(fg)) {
+                        String reason = checkBlockCondition(fg);
+                        if (reason != null) {
+                            blockAppNow(fg, reason);
+                        }
+                    }
+                });
             }
 
             @Override
@@ -867,7 +896,39 @@ public class AppBlockService extends AccessibilityService {
         };
         approvalsRef.addValueEventListener(approvalsListener);
     }
-  private Set<String> parsePackageSet(DataSnapshot snap) {
+  private String resolveActiveWindowPackage() {
+        AccessibilityNodeInfo root = null;
+        try {
+            root = getRootInActiveWindow();
+            if (root != null && root.getPackageName() != null) {
+                return root.getPackageName().toString();
+            }
+        } catch (Exception ignored) {
+        } finally {
+            safeRecycle(root);
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            try {
+                List<AccessibilityWindowInfo> windows = getWindows();
+                if (windows != null) {
+                    for (AccessibilityWindowInfo w : windows) {
+                        if (w.getType() == AccessibilityWindowInfo.TYPE_APPLICATION) {
+                            AccessibilityNodeInfo r = w.getRoot();
+                            if (r != null) {
+                                CharSequence p = r.getPackageName();
+                                safeRecycle(r);
+                                if (p != null) return p.toString();
+                            }
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+        return "";
+    }
+
+    private Set<String> parsePackageSet(DataSnapshot snap) {
         Set<String> set = new HashSet<>();
         if (snap == null || !snap.exists()) return set;
         for (DataSnapshot child : snap.getChildren()) {
@@ -903,7 +964,9 @@ public class AppBlockService extends AccessibilityService {
         String packageName = extractForegroundPackage(event);
         if (TextUtils.isEmpty(packageName)) return;
 
-        currentForegroundPkg = packageName;
+        if (!packageName.equals(getPackageName())) {
+            currentForegroundPkg = packageName;
+        }
 
         if (isSetupSystemPackage(packageName)
                 && (!PermissionHelper.isDeviceAdminActive(this) || !PermissionHelper.hasAllPermissions(this))) {
@@ -967,7 +1030,7 @@ public class AppBlockService extends AccessibilityService {
 
         if (isReelsOrShortsApp(packageName)) {
             long now = System.currentTimeMillis();
-            if (now - lastReelsCheckEventTime > 700L) {
+            if (now - lastReelsCheckEventTime > 600L) {
                 lastReelsCheckEventTime = now;
                 checkShortsAndReelsLive(false);
             }
@@ -1023,7 +1086,11 @@ public class AppBlockService extends AccessibilityService {
 
         if (eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
                 || eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
-            return;
+            long now = System.currentTimeMillis();
+            if (now - lastContentBlockCheckTime < 1000L) {
+                return;
+            }
+            lastContentBlockCheckTime = now;
         }
 
         String blockReason = checkBlockCondition(packageName);
@@ -1308,12 +1375,10 @@ public class AppBlockService extends AccessibilityService {
     private void handleScreenshotFailure(String deviceId, int errorCode) {
         if (!accessibilityScreenMirror || mediaProjectionStreaming) return;
 
-        // 3 = ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT
         if (errorCode == 3) {
             screenshotThrottleMs = Math.min(2500L, screenshotThrottleMs + 300L);
             return;
         }
-        // 5 = ERROR_TAKE_SCREENSHOT_SECURE_WINDOW
         if (errorCode == 5) {
             firebaseHelper.updateStreamStatus(deviceId, "screen", "WAITING",
                     "Protected/Lock screen active on child phone");
@@ -1418,7 +1483,8 @@ public class AppBlockService extends AccessibilityService {
 
     private boolean isReelsOrShortsApp(String pkg) {
         return "com.google.android.youtube".equals(pkg)
-                || "com.instagram.android".equals(pkg);
+                || "com.instagram.android".equals(pkg)
+                || "com.facebook.katana".equals(pkg);
     }
 
     private boolean isSocialOrContentApp(String pkg) {
@@ -1428,9 +1494,38 @@ public class AppBlockService extends AccessibilityService {
                 || AppInfoHelper.isBrowserPackage(pkg);
     }
 
-    private void checkShortsAndReelsLive(boolean fromTicker) {
+    private AccessibilityNodeInfo findReelsAppRoot() {
         AccessibilityNodeInfo root = null;
-        try { root = getRootInActiveWindow(); } catch (Exception ignored) {}
+        try {
+            root = getRootInActiveWindow();
+            if (root != null && root.getPackageName() != null
+                    && isReelsOrShortsApp(root.getPackageName().toString())) {
+                return root;
+            }
+            safeRecycle(root);
+            root = null;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                List<AccessibilityWindowInfo> windows = getWindows();
+                if (windows != null) {
+                    for (AccessibilityWindowInfo w : windows) {
+                        AccessibilityNodeInfo r = w.getRoot();
+                        if (r != null) {
+                            if (r.getPackageName() != null && isReelsOrShortsApp(r.getPackageName().toString())) {
+                                return r;
+                            }
+                            safeRecycle(r);
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            safeRecycle(root);
+        }
+        return null;
+    }
+
+    private void checkShortsAndReelsLive(boolean fromTicker) {
+        AccessibilityNodeInfo root = findReelsAppRoot();
         if (root == null) return;
         try {
             String pkg = root.getPackageName() != null ? root.getPackageName().toString() : "";
@@ -1453,7 +1548,7 @@ public class AppBlockService extends AccessibilityService {
                 }
                 long now = System.currentTimeMillis();
                 if (quotaMin <= 0 || usedSec >= (quotaMin * 60L)) {
-                    if (now - lastShortsActionTime > 1500L) {
+                    if (now - lastShortsActionTime > 1400L) {
                         lastShortsActionTime = now;
                         performGlobalAction(GLOBAL_ACTION_BACK);
                         mainHandler.post(() -> {
@@ -1541,11 +1636,20 @@ public class AppBlockService extends AccessibilityService {
 
     private boolean isYouTubeShortsPlayerActive(AccessibilityNodeInfo root) {
         String[] shortsPlayerIds = {
-                "com.google.android.youtube:id/reel_watch_player", "com.google.android.youtube:id/reel_player_page_container",
-                "com.google.android.youtube:id/reel_recycler", "com.google.android.youtube:id/reel_dyn_like",
-                "com.google.android.youtube:id/reel_dyn_comment", "com.google.android.youtube:id/reel_dyn_share",
-                "com.google.android.youtube:id/reel_progress_bar", "com.google.android.youtube:id/reel_main_container",
-                "com.google.android.youtube:id/shorts_player_view_container"
+                "com.google.android.youtube:id/reel_watch_player",
+                "com.google.android.youtube:id/reel_player_page_container",
+                "com.google.android.youtube:id/reel_recycler",
+                "com.google.android.youtube:id/reel_dyn_like",
+                "com.google.android.youtube:id/reel_dyn_comment",
+                "com.google.android.youtube:id/reel_dyn_share",
+                "com.google.android.youtube:id/reel_progress_bar",
+                "com.google.android.youtube:id/reel_main_container",
+                "com.google.android.youtube:id/reel_watch_fragment_root",
+                "com.google.android.youtube:id/shorts_player_view_container",
+                "com.google.android.youtube:id/shorts_player_container",
+                "com.google.android.youtube:id/shorts_video_player",
+                "com.google.android.youtube:id/shorts_playback_controls",
+                "com.google.android.youtube:id/shorts_scrubber"
         };
         for (String id : shortsPlayerIds) {
             try {
@@ -1559,17 +1663,54 @@ public class AppBlockService extends AccessibilityService {
         return scanShortsIndicators(root, new int[]{0});
     }
 
+    private boolean isNodeOrParentSelected(AccessibilityNodeInfo node) {
+        if (node.isSelected()) return true;
+        AccessibilityNodeInfo cur = node;
+        for (int depth = 0; depth < 3; depth++) {
+            AccessibilityNodeInfo parent = cur.getParent();
+            if (cur != node) safeRecycle(cur);
+            if (parent == null) break;
+            if (parent.isSelected()) {
+                safeRecycle(parent);
+                return true;
+            }
+            cur = parent;
+        }
+        if (cur != node) safeRecycle(cur);
+        return false;
+    }
+
     private boolean scanShortsIndicators(AccessibilityNodeInfo node, int[] visited) {
-        if (node == null || visited[0] > 70) return false;
+        if (node == null || visited[0] > 260) return false;
         visited[0]++;
         String viewId = node.getViewIdResourceName();
-        if (viewId != null && (viewId.contains("reel_watch") || viewId.contains("reel_player") || viewId.contains("reel_recycler"))) return true;
+        if (viewId != null) {
+            String vid = viewId.toLowerCase(Locale.US);
+            if (!vid.contains("shelf") && (vid.contains("reel_watch") || vid.contains("reel_player")
+                    || vid.contains("reel_recycler") || vid.contains("reel_dyn_")
+                    || vid.contains("shorts_player") || vid.contains("shorts_video"))) {
+                return true;
+            }
+        }
         CharSequence text = node.getText(), desc = node.getContentDescription();
-        if (node.isSelected() && ((text != null && "shorts".equalsIgnoreCase(text.toString().trim()))
-                || (desc != null && "shorts".equalsIgnoreCase(desc.toString().trim())))) return true;
-        if (desc != null) {
-            String d = desc.toString().toLowerCase(Locale.US);
-            if (d.contains("remix this short") || d.equals("remix") || d.contains("comment on this short")) return true;
+        String tStr = text != null ? text.toString().trim().toLowerCase(Locale.US) : "";
+        String dStr = desc != null ? desc.toString().trim().toLowerCase(Locale.US) : "";
+
+        if (("shorts".equals(tStr) || "shorts".equals(dStr) || "শর্টস".equals(tStr))
+                && isNodeOrParentSelected(node)) {
+            return true;
+        }
+        if (dStr.contains("shorts, selected") || dStr.contains("shorts tab selected")) {
+            return true;
+        }
+        if (!TextUtils.isEmpty(dStr)) {
+            if (dStr.contains("remix this short") || dStr.equals("remix")
+                    || dStr.contains("use this sound") || dStr.contains("original sound")
+                    || dStr.contains("comment on this short") || dStr.contains("like this short")
+                    || dStr.contains("dislike this short") || dStr.contains("pause short")
+                    || dStr.contains("play short") || dStr.contains("shorts player")) {
+                return true;
+            }
         }
         for (int i = 0; i < node.getChildCount(); i++) {
             AccessibilityNodeInfo child = node.getChild(i);
@@ -1600,7 +1741,7 @@ public class AppBlockService extends AccessibilityService {
     }
 
     private boolean scanFacebookReels(AccessibilityNodeInfo node, int[] visited) {
-        if (node == null || visited[0] > 45) return false;
+        if (node == null || visited[0] > 80) return false;
         visited[0]++;
         CharSequence desc = node.getContentDescription();
         if (desc != null && desc.toString().toLowerCase(Locale.US).contains("reels player")) return true;
@@ -1944,15 +2085,7 @@ public class AppBlockService extends AccessibilityService {
 
     private String extractForegroundPackage(AccessibilityEvent event) {
         if (event.getPackageName() != null) return event.getPackageName().toString();
-        AccessibilityNodeInfo root = null;
-        try {
-            root = getRootInActiveWindow();
-            if (root != null && root.getPackageName() != null) return root.getPackageName().toString();
-        } catch (Exception ignored) {
-        } finally {
-            safeRecycle(root);
-        }
-        return null;
+        return resolveActiveWindowPackage();
     }
 
     private boolean isEssentialPackage(String packageName) {
@@ -2235,6 +2368,7 @@ public class AppBlockService extends AccessibilityService {
             params.gravity = Gravity.CENTER;
             windowManager.addView(overlayView, params);
         } catch (Exception e) {
+            Log.e(TAG, "Overlay failed: " + e.getMessage());
             removeBlockOverlay();
             try {
                 Intent intent = new Intent(this, BlockScreenActivity.class);
