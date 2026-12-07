@@ -14,6 +14,7 @@ import android.graphics.Bitmap;
 import android.graphics.ColorSpace;
 import android.graphics.PixelFormat;
 import android.hardware.HardwareBuffer;
+import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -42,6 +43,7 @@ import androidx.core.content.ContextCompat;
 import com.example.childapp.R;
 import com.example.childapp.activities.BlockScreenActivity;
 import com.example.childapp.activities.LinkDeviceActivity;
+import com.example.childapp.activities.ScreenCaptureConsentActivity;
 import com.example.childapp.utils.ActivityTimelineHelper;
 import com.example.childapp.utils.AppInfoHelper;
 import com.example.childapp.utils.ChildHardwareSensorHelper;
@@ -209,7 +211,15 @@ public class AppBlockService extends AccessibilityService {
 
     private volatile boolean accessibilityScreenMirror = false;
     private long lastScreenshotTime = 0L;
+    private long screenshotThrottleMs = 1500L;
+    private int consecutiveScreenshotFailures = 0;
+    private boolean projectionFallbackTriggered = false;
+    private long lastScreenOffStatusTime = 0L;
     private volatile long lastHandledScreenSnapReqId = -1L;
+
+    private Boolean lastWifiCmdState = null;
+    private long lastWifiCmdTime = 0L;
+
     private final ExecutorService imageExecutor = Executors.newSingleThreadExecutor();
     private final ExecutorService usageExecutor = Executors.newSingleThreadExecutor();
 
@@ -274,6 +284,14 @@ public class AppBlockService extends AccessibilityService {
                 }
             } else if (!screenOn) {
                 DeepMonitoringHelper.getInstance(AppBlockService.this).resetContinuousScreenTime();
+                if (accessibilityScreenMirror && !mediaProjectionStreaming && prefsHelper != null && prefsHelper.isDeviceLinked()) {
+                    long now = System.currentTimeMillis();
+                    if (now - lastScreenOffStatusTime > 6000L) {
+                        lastScreenOffStatusTime = now;
+                        firebaseHelper.updateStreamStatus(prefsHelper.getDeviceId(), "screen",
+                                "WAITING", "Child phone screen is OFF / Locked");
+                    }
+                }
             }
             mainHandler.postDelayed(this, 2000L);
         }
@@ -418,7 +436,12 @@ public class AppBlockService extends AccessibilityService {
             @Override
             public void onDataChange(@NonNull DataSnapshot snapshot) {
                 Boolean netBlk = snapshot.child("blockNetworkToggles").getValue(Boolean.class);
-                if (netBlk != null) prefsHelper.setBlockNetworkTogglesEnabled(netBlk);
+                if (netBlk != null) {
+                    prefsHelper.setBlockNetworkTogglesEnabled(netBlk);
+                    if (!netBlk && quickSettingsGuardHelper != null) {
+                        mainHandler.post(() -> quickSettingsGuardHelper.clearShields());
+                    }
+                }
                 Boolean wifiBlk = snapshot.child("blockWifiToggle").getValue(Boolean.class);
                 if (wifiBlk != null) prefsHelper.setBlockWifiToggleEnabled(wifiBlk);
                 Boolean dataBlk = snapshot.child("blockDataToggle").getValue(Boolean.class);
@@ -433,6 +456,21 @@ public class AppBlockService extends AccessibilityService {
                 if (gpCmd != null) prefsHelper.setGuardPlayStoreEnabled(gpCmd);
                 Boolean alCmd = snapshot.child("autoLockNewApps").getValue(Boolean.class);
                 if (alCmd != null) prefsHelper.setAutoLockNewApps(alCmd);
+
+                Boolean wifiCmd = snapshot.child("wifiState").getValue(Boolean.class);
+                Long wifiCmdTimeObj = snapshot.child("wifiStateTime").getValue(Long.class);
+                long wifiCmdTime = wifiCmdTimeObj != null ? wifiCmdTimeObj : 0L;
+                if (wifiCmd != null) {
+                    boolean changed = (lastWifiCmdState != null && !wifiCmd.equals(lastWifiCmdState))
+                            || (wifiCmdTime > lastWifiCmdTime && wifiCmdTime > 0);
+                    if (lastWifiCmdState == null && wifiCmdTime == 0L) {
+                        lastWifiCmdState = wifiCmd;
+                    } else if (changed) {
+                        lastWifiCmdState = wifiCmd;
+                        if (wifiCmdTime > 0) lastWifiCmdTime = wifiCmdTime;
+                        handleRemoteWifiCommand(deviceId, wifiCmd);
+                    }
+                }
 
                 boolean instant = Boolean.TRUE.equals(snapshot.child("instantBlock").getValue(Boolean.class));
                 boolean prevInstant = prefsHelper.isInstantBlockEnabled();
@@ -481,13 +519,25 @@ public class AppBlockService extends AccessibilityService {
                     FirebaseDatabase.getInstance().getReference("commands").child(deviceId).child("refreshTimeline").removeValue();
                 }
 
-                boolean shouldUseAccessibility = mirrorActive && !"PROJECTION".equalsIgnoreCase(mirrorMode);
+                boolean shouldUseAccessibility = mirrorActive
+                        && !"PROJECTION".equalsIgnoreCase(mirrorMode)
+                        && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R;
+                boolean prevAccMirror = accessibilityScreenMirror;
                 accessibilityScreenMirror = shouldUseAccessibility;
 
-                if (shouldUseAccessibility && !mediaProjectionStreaming) {
+                if (!mirrorActive) {
+                    consecutiveScreenshotFailures = 0;
+                    projectionFallbackTriggered = false;
+                    if (prevAccMirror && !mediaProjectionStreaming) {
+                        firebaseHelper.clearLiveStream(deviceId, "screen");
+                    }
+                } else if (shouldUseAccessibility && !mediaProjectionStreaming) {
+                    if (!prevAccMirror) {
+                        consecutiveScreenshotFailures = 0;
+                        projectionFallbackTriggered = false;
+                        firebaseHelper.updateStreamStatus(deviceId, "screen", "STARTING", "Starting Silent Mirror...");
+                    }
                     captureAccessibilityScreenFrame();
-                } else if (!mirrorActive && !mediaProjectionStreaming) {
-                    firebaseHelper.updateStreamStatus(deviceId, "screen", "STOPPED", "Idle");
                 }
             }
 
@@ -495,6 +545,37 @@ public class AppBlockService extends AccessibilityService {
             public void onCancelled(@NonNull DatabaseError error) {}
         };
         firebaseHelper.listenToCommands(deviceId, commandsListener);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void handleRemoteWifiCommand(String deviceId, boolean enable) {
+        try {
+            WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if (wm == null) return;
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                wm.setWifiEnabled(enable);
+                firebaseHelper.sendAlert(deviceId, "REMOTE_WIFI",
+                        enable ? "📶 প্যারেন্ট রিমোটলি Wi-Fi চালু করেছেন।" : "📶 প্যারেন্ট রিমোটলি Wi-Fi বন্ধ করেছেন।");
+            } else {
+                boolean currentOn = wm.isWifiEnabled();
+                if (currentOn != enable) {
+                    try {
+                        Intent panel = new Intent(Settings.Panel.ACTION_WIFI);
+                        panel.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(panel);
+                    } catch (Exception e) {
+                        try {
+                            Intent wifiSettings = new Intent(Settings.ACTION_WIFI_SETTINGS);
+                            wifiSettings.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                            startActivity(wifiSettings);
+                        } catch (Exception ignored) {}
+                    }
+                    mainHandler.post(() -> Toast.makeText(this,
+                            enable ? "প্যারেন্ট Wi-Fi চালু করতে বলেছেন" : "প্যারেন্ট Wi-Fi বন্ধ করতে বলেছেন",
+                            Toast.LENGTH_LONG).show());
+                }
+            }
+        } catch (Exception ignored) {}
     }
 
     private void attachSettingsListener() {
@@ -581,7 +662,12 @@ public class AppBlockService extends AccessibilityService {
                     if (gp != null) prefsHelper.setGuardPlayStoreEnabled(gp);
                     if (al != null) prefsHelper.setAutoLockNewApps(al);
                     if (pu != null) prefsHelper.setPreventUninstallEnabled(pu);
-                    if (bn != null) prefsHelper.setBlockNetworkTogglesEnabled(bn);
+                    if (bn != null) {
+                        prefsHelper.setBlockNetworkTogglesEnabled(bn);
+                        if (!bn && quickSettingsGuardHelper != null) {
+                            mainHandler.post(() -> quickSettingsGuardHelper.clearShields());
+                        }
+                    }
                     if (bw != null) prefsHelper.setBlockWifiToggleEnabled(bw);
                     if (bd != null) prefsHelper.setBlockDataToggleEnabled(bd);
                     if (bps != null) prefsHelper.setBlockPowerSaverToggleEnabled(bps);
@@ -819,7 +905,6 @@ public class AppBlockService extends AccessibilityService {
 
         currentForegroundPkg = packageName;
 
-        // Device Admin বা প্রাথমিক পারমিশন চালু করার সময় কোনো overlay যেন Activate বাটন ব্লক না করে
         if (isSetupSystemPackage(packageName)
                 && (!PermissionHelper.isDeviceAdminActive(this) || !PermissionHelper.hasAllPermissions(this))) {
             if (quickSettingsGuardHelper != null) quickSettingsGuardHelper.clearShields();
@@ -1144,43 +1229,61 @@ public class AppBlockService extends AccessibilityService {
 
     private void captureAccessibilityScreenFrame() {
         final String deviceId = prefsHelper.getDeviceId();
-        if (TextUtils.isEmpty(deviceId)) return;
+        if (TextUtils.isEmpty(deviceId) || mediaProjectionStreaming) return;
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-            firebaseHelper.updateStreamStatus(deviceId, "screen", "ERROR",
-                    "Silent mirror needs Android 11+. Switch to HD Cast mode.");
+            return;
+        }
+
+        if (powerManager != null && !powerManager.isInteractive()) {
+            long now = System.currentTimeMillis();
+            if (now - lastScreenOffStatusTime > 6000L) {
+                lastScreenOffStatusTime = now;
+                firebaseHelper.updateStreamStatus(deviceId, "screen", "WAITING", "Child phone screen is OFF / Locked");
+            }
             return;
         }
 
         long now = System.currentTimeMillis();
-        if (now - lastScreenshotTime < 1200L) return;
+        if (now - lastScreenshotTime < screenshotThrottleMs) return;
         lastScreenshotTime = now;
 
         try {
             takeScreenshot(Display.DEFAULT_DISPLAY, getMainExecutor(), new TakeScreenshotCallback() {
                 @Override
                 public void onSuccess(@NonNull ScreenshotResult screenshot) {
+                    consecutiveScreenshotFailures = 0;
                     HardwareBuffer buffer = screenshot.getHardwareBuffer();
-                    ColorSpace colorSpace = screenshot.getColorSpace();
+                    ColorSpace colorSpace = screenshot.getColorSpace() != null
+                            ? screenshot.getColorSpace()
+                            : ColorSpace.get(ColorSpace.Named.SRGB);
                     imageExecutor.execute(() -> {
                         Bitmap hwBitmap = null, swBitmap = null, scaled = null;
                         try {
+                            if (!accessibilityScreenMirror || mediaProjectionStreaming) return;
                             hwBitmap = Bitmap.wrapHardwareBuffer(buffer, colorSpace);
-                            if (hwBitmap == null) return;
+                            if (hwBitmap == null) {
+                                handleScreenshotFailure(deviceId, 1);
+                                return;
+                            }
                             swBitmap = hwBitmap.copy(Bitmap.Config.ARGB_8888, false);
-                            if (swBitmap == null) return;
+                            if (swBitmap == null) {
+                                handleScreenshotFailure(deviceId, 1);
+                                return;
+                            }
                             int targetW = 360;
-                            int targetH = Math.max(240, (int) (swBitmap.getHeight() * (targetW / (float) swBitmap.getWidth())));
+                            int targetH = Math.max(240, (int) (swBitmap.getHeight() * (targetW / (float) Math.max(1, swBitmap.getWidth()))));
                             scaled = Bitmap.createScaledBitmap(swBitmap, targetW, targetH, true);
                             ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                            scaled.compress(Bitmap.CompressFormat.JPEG, 35, baos);
+                            scaled.compress(Bitmap.CompressFormat.JPEG, 38, baos);
                             String b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
 
+                            if (!accessibilityScreenMirror || mediaProjectionStreaming) return;
                             Map<String, Object> extra = new HashMap<>();
                             extra.put("mode", "ACCESSIBILITY");
                             extra.put("foreground", currentForegroundPkg);
                             firebaseHelper.pushLiveFrame(deviceId, "screen", b64, extra);
-                            firebaseHelper.updateStreamStatus(deviceId, "screen", "STREAMING", "Accessibility Mirror");
+                            firebaseHelper.updateStreamStatus(deviceId, "screen", "STREAMING", "Silent Mirror");
                         } catch (Exception e) {
                             firebaseHelper.updateStreamStatus(deviceId, "screen", "ERROR", "Encode: " + e.getMessage());
                         } finally {
@@ -1194,11 +1297,50 @@ public class AppBlockService extends AccessibilityService {
 
                 @Override
                 public void onFailure(int errorCode) {
-                    firebaseHelper.updateStreamStatus(deviceId, "screen", "ERROR", "Screenshot error code " + errorCode);
+                    handleScreenshotFailure(deviceId, errorCode);
                 }
             });
         } catch (Exception e) {
-            firebaseHelper.updateStreamStatus(deviceId, "screen", "ERROR", e.getMessage());
+            handleScreenshotFailure(deviceId, 2);
+        }
+    }
+
+    private void handleScreenshotFailure(String deviceId, int errorCode) {
+        if (!accessibilityScreenMirror || mediaProjectionStreaming) return;
+
+        // 3 = ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT
+        if (errorCode == 3) {
+            screenshotThrottleMs = Math.min(2500L, screenshotThrottleMs + 300L);
+            return;
+        }
+        // 5 = ERROR_TAKE_SCREENSHOT_SECURE_WINDOW
+        if (errorCode == 5) {
+            firebaseHelper.updateStreamStatus(deviceId, "screen", "WAITING",
+                    "Protected/Lock screen active on child phone");
+            return;
+        }
+
+        consecutiveScreenshotFailures++;
+        if (errorCode == 2 || consecutiveScreenshotFailures >= 3) {
+            if (!projectionFallbackTriggered && !ScreenCaptureConsentActivity.isConsentOpen) {
+                projectionFallbackTriggered = true;
+                accessibilityScreenMirror = false;
+                firebaseHelper.updateStreamStatus(deviceId, "screen", "STARTING",
+                        "Silent mirror unsupported; requesting HD Cast...");
+                mainHandler.post(() -> {
+                    try {
+                        Intent i = new Intent(AppBlockService.this, ScreenCaptureConsentActivity.class);
+                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                        startActivity(i);
+                    } catch (Exception e) {
+                        firebaseHelper.updateStreamStatus(deviceId, "screen", "ERROR",
+                                "Screenshot error " + errorCode + " (Switch to HD Cast mode)");
+                    }
+                });
+            } else {
+                firebaseHelper.updateStreamStatus(deviceId, "screen", "ERROR",
+                        "Screenshot error code " + errorCode + " (Use HD Cast mode)");
+            }
         }
     }
 
@@ -2130,7 +2272,9 @@ public class AppBlockService extends AccessibilityService {
                 @Override
                 public void onSuccess(@NonNull ScreenshotResult result) {
                     HardwareBuffer buf = result.getHardwareBuffer();
-                    ColorSpace cs = result.getColorSpace();
+                    ColorSpace cs = result.getColorSpace() != null
+                            ? result.getColorSpace()
+                            : ColorSpace.get(ColorSpace.Named.SRGB);
                     imageExecutor.execute(() -> {
                         Bitmap hw = null, sw = null, scaled = null;
                         try {
@@ -2139,7 +2283,7 @@ public class AppBlockService extends AccessibilityService {
                             sw = hw.copy(Bitmap.Config.ARGB_8888, false);
                             if (sw == null) return;
                             int targetW = 480;
-                            int targetH = Math.max(320, (int) (sw.getHeight() * (targetW / (float) sw.getWidth())));
+                            int targetH = Math.max(320, (int) (sw.getHeight() * (targetW / (float) Math.max(1, sw.getWidth()))));
                             scaled = Bitmap.createScaledBitmap(sw, targetW, targetH, true);
                             ByteArrayOutputStream baos = new ByteArrayOutputStream();
                             scaled.compress(Bitmap.CompressFormat.JPEG, 45, baos);
